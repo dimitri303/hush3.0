@@ -6,6 +6,7 @@ import { createLayout, hotspots, tracks } from './scene/config.js';
 import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
 import { createAmbient } from './ui/ambient.js';
 import { createMenu } from './ui/menu.js';
+import { init as init_sceneFx, drawRoomFx } from './render/scene-fx.js';
 
 let settingsMenu = null; // set once the menu is wired (see createMenu below)
 import { restoreSettings, saveSettings } from './core/settings.js';
@@ -582,6 +583,7 @@ function microEnabled() { return gfx.microMotion && gfx.microMotionStrength > 0;
 init_window({ canvas, layout, mixRGB3, rgbaFromRGB, state, timeProfile, visibleCtx });
 init_props({ THEMES, animeVideo, getRenderScale, layout, state, timeProfile });
 init_cinematic({ gfx, layout, state, timeProfile });
+init_sceneFx({ layout, state, timeProfile });
 init_debug({ debugTargets, gfx, layout, scaleGuides });
 
 function bindModules() {
@@ -1054,6 +1056,7 @@ function render(ts) {
   resetCtx(); drawFloorAndObjectPolishPass();
   resetCtx(); drawMicroLifePass();
   resetCtx(); drawCinematicGradePass();
+  resetCtx(); drawRoomFx(cx, RW, RH, dt); // v3.1: optional effects (Settings → Effects)
 
   // Post passes in pipeline order. In debug mode a pass can be previewed on its
   // own: the first active preview replaces the frame and later passes are skipped.

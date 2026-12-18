@@ -3,6 +3,7 @@
 // are wired by controls.js and app.js like the focus cards; this module adds the
 // menu-only actions, the volume sliders and open/close behaviour.
 import { getVolume, setVolume } from '../audio/engine.js';
+import { FX_LIST, fxSettings, setFx } from '../render/scene-fx.js';
 
 const CLOCK_KEY = 'hush.clock.v1';
 
@@ -52,6 +53,15 @@ export function createMenu({ state, UI, updateUiState, showLabel, onAudioInterac
 
   menu.querySelectorAll('[data-action]').forEach((el) => el.addEventListener('click', () => {
     actions[el.dataset.action]?.();
+    updateUiState();
+  }));
+
+  // Optional visual effects (saved)
+  const fxLabel = Object.fromEntries(FX_LIST);
+  menu.querySelectorAll('[data-fx]').forEach((el) => el.addEventListener('click', () => {
+    const k = el.dataset.fx;
+    setFx(k, !fxSettings[k]);
+    showLabel(`[ ${fxLabel[k] || k} ${fxSettings[k] ? 'ON' : 'OFF'} ]`, '#c7f0ff');
     updateUiState();
   }));
 
@@ -108,6 +118,7 @@ export function createMenu({ state, UI, updateUiState, showLabel, onAudioInterac
     on('[data-action="window"]', state.winOpen);
     on('[data-action="tv-off"]', !state.tvOn);
     on('[data-action="clock"]', UI.clock && UI.clock.style.display !== 'none');
+    menu.querySelectorAll('[data-fx]').forEach((el) => el.classList.toggle('on', !!fxSettings[el.dataset.fx]));
     // Channel chips only light while the TV is on
     menu.querySelectorAll('[data-tvch]').forEach((el) => { if (!state.tvOn) el.classList.remove('on'); });
   }

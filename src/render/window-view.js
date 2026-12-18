@@ -8,6 +8,7 @@ import { cityDiag, drawAnimatedCityBillboards, drawCityFxDebugOverlay, drawCityW
 import { drawAtmosphereInfluence, drawSkylineClarityPass, getAtmMult, getDepthMult, getGlassMult, getRefMult } from './city-clarity.js';
 import { drawMoonPathDebug, getMoonPos, moonFxSettings } from './moon-fx.js';
 import { RH, RW } from '../core/constants.js';
+import { drawFlyingCars, drawRunningDrops, drawSearchlights, drawVentSteam, drawWindowEndFx, getPhasedMoon } from './scene-fx.js';
 
 let canvas, layout, mixRGB3, rgbaFromRGB, state, timeProfile, visibleCtx;
 export function init(deps) {
@@ -383,7 +384,10 @@ function drawMoonArc(x, y, w, h, starA) {
   if (img && img.complete && img.naturalWidth) {
     cx.globalCompositeOperation = 'screen';
     cx.globalAlpha = imgAlpha;
-    cx.drawImage(img, mx - r, my - r, r * 2, r * 2);
+    // v3.1: tonight's real phase when enabled (cached sprite)
+    const m = cx.getTransform();
+    const phased = getPhasedMoon(img, r * 2 * m.a);
+    cx.drawImage(phased || img, mx - r, my - r, r * 2, r * 2);
     cx.globalAlpha = 1;
   } else {
     cx.fillStyle = `rgba(220,225,210,${(imgAlpha * 0.95).toFixed(3)})`;
@@ -430,11 +434,15 @@ export function drawWindowView(dt) {
   }
   drawMoonArc(x, y, w, h, starA);
 
+  // Searchlights sweep the sky behind the towers (Settings → Effects)
+  drawSearchlights(cx,x,y,w,h);
+
   // City PNG asset — drawn over sky, stars show through transparent roofline
   drawCityAsset(x,y,w,h);
   if (!cityDiag.noAtmosphere) { cx.save(); cx.globalAlpha=_atmMult; drawCityTimeAtmosphere(x,y,w,h,horizon); cx.restore(); }
   drawNeonLife(x,y,w,h);
   drawDroneLights(x,y,w,h);
+  drawFlyingCars(cx,x,y,w,h,dt);
 
   // City FX — window lights + billboard overlays (behind glass/rain)
   drawCityWindowLights(cx, state.t);
@@ -474,6 +482,9 @@ export function drawWindowView(dt) {
   cx.fillStyle=refG;
   cx.fillRect(x,roadY+10,w,y+h-roadY-10);
   cx.restore();
+
+  // Steam from street vents
+  drawVentSteam(cx,x,y,w,h,dt);
 
   // Rain — layered depth system
   if(!cityDiag.noAtmosphere && (state.weather.rain || state.weather.thunderstorm)) drawRain(x,y,w,h);
@@ -524,6 +535,9 @@ export function drawWindowView(dt) {
   // Glass rain droplets
   if (!cityDiag.noAtmosphere) drawGlassRainLayer(x,y,w,h);
 
+  // Larger drops running down the glass, refracting the view
+  if (!cityDiag.noAtmosphere) drawRunningDrops(cx,x,y,w,h,dt);
+
   // Condensation patches when window open
   if (!cityDiag.noAtmosphere) drawCondensation(x,y,w,h);
 
@@ -535,6 +549,9 @@ export function drawWindowView(dt) {
 
   // Debug: atmosphere influence distribution tint
   drawAtmosphereInfluence(cx,x,y,w,h,_winAnim);
+
+  // Focus depth blur + city sample for floor reflections
+  drawWindowEndFx(cx,x,y,w,h,dt);
 
   // Window open/close animation overlay
   drawWindowAnimation(x,y,w,h);

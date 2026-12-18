@@ -34,7 +34,7 @@ npx -y pnpm@10 dev
 
 Then open http://localhost:5173/hush3.0/.
 
-Other commands: `pnpm build` (production build), `pnpm preview` (serve the build), `pnpm typecheck`, `pnpm test` (regression tests) and `pnpm check:assets`. pnpm is pinned to version 10; version 12 fails to install.
+Other commands: `pnpm build` (production build), `pnpm preview` (serve the build), `pnpm typecheck`, `pnpm test` (regression tests), `pnpm test:e2e` (browser smoke test, after a build) and `pnpm check:assets`. pnpm is pinned to version 10; version 12 fails to install.
 
 Every pull request runs the type check, the tests, the asset check and a build. Merging to `main` deploys to GitHub Pages.
 

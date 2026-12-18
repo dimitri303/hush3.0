@@ -1,0 +1,137 @@
+// Browser smoke test against the production build, served at /hush3.0/.
+// Run with `pnpm test:e2e` after `pnpm build`. Covers what unit tests can't:
+// full screen in and out (desktop and touch), keyboard focus in Settings,
+// and radio station switching with a station that refuses CORS.
+//
+// No real radio or weather traffic: stations are served from a local audio
+// file, and Open-Meteo is answered locally.
+import { chromium, devices } from 'playwright';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const PORT = 4317;
+const BASE = `http://localhost:${PORT}/hush3.0/`;
+const STATIONS = [
+  'https://ice2.somafm.com/groovesalad-128-mp3',
+  'https://ice2.somafm.com/dronezone-128-mp3',
+  'https://ice2.somafm.com/fluid-128-mp3',
+];
+const AUDIO = readFileSync(new URL('../../public/assets/music/vinyl-loop-01.wav', import.meta.url));
+
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' });
+const stopServer = () => { try { server.kill(); } catch { /* already gone */ } };
+process.on('exit', stopServer);
+
+async function waitForServer() {
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(BASE)).ok) return; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error('preview server did not start');
+}
+
+const browser = await chromium.launch({
+  executablePath: process.env.HUSH_CHROME || undefined,
+  args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
+});
+
+async function openPage(contextOptions = {}, init) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...contextOptions });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('https://api.open-meteo.com/**', (r) => r.fulfill({ json: { current: { weather_code: 0 } } }));
+  await page.addInitScript(init || (() => {}));
+  await page.goto(BASE);
+  await page.waitForSelector('#init.hide', { state: 'attached', timeout: 60000 });
+  return { page, context, errors };
+}
+
+const results = [];
+async function check(name, fn) {
+  try { await fn(); results.push(['ok', name]); }
+  catch (e) { results.push(['FAIL', name, e.message]); }
+}
+
+await waitForServer();
+
+await check('Settings: hidden menu is not focusable, Esc returns focus', async () => {
+  const { page, context, errors } = await openPage();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.getElementById('wmUi').contains(document.activeElement)), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'wm');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval('#wmUi', (e) => e.classList.contains('show') && !e.inert), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.getElementById('wmUi').contains(document.activeElement)), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval('#wmUi', (e) => e.classList.contains('show')), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'wm');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await check('Desktop: full screen refused by the browser keeps the controls', async () => {
+  const { page, context } = await openPage({}, () => {
+    Element.prototype.requestFullscreen = function () { return Promise.reject(new Error('denied')); };
+  });
+  await page.keyboard.press('f');
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('hush-fullscreen')), false);
+  await context.close();
+});
+
+await check('Touch (no full-screen API): tap shows Exit, Exit brings the controls back', async () => {
+  const { page, context } = await openPage({ ...devices['iPhone 13'] }, () => {
+    delete Element.prototype.requestFullscreen;
+    delete Document.prototype.exitFullscreen;
+  });
+  await page.$eval('#fullscreenToggle', (e) => e.click());
+  assert.equal(await page.evaluate(() => document.body.classList.contains('hush-fullscreen')), true);
+  await page.touchscreen.tap(200, 200);
+  await page.waitForFunction(() => document.getElementById('fsExit').classList.contains('show'), null, { timeout: 10000, polling: 100 });
+  await page.$eval('#fsExit', (e) => e.click()); // the button auto-hides after a few seconds; slow headless frames can outrun a real tap
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('hush-fullscreen')), false);
+  assert.equal(await page.isVisible('#hud'), true);
+  await context.close();
+});
+
+await check('Radio: a station without CORS is retried plain, a dead one says so', async () => {
+  const { page, context, errors } = await openPage();
+  const hits = { 0: [], 1: [], 2: [] };
+  const audio = { status: 200, contentType: 'audio/wav', body: AUDIO, headers: { 'Access-Control-Allow-Origin': '*' } };
+  const mode = (r) => (r.request().headers().origin ? 'cors' : 'plain');
+  // Station 1 plays. Station 2 refuses the CORS request (as a stream without
+  // CORS headers would) but plays without it. Station 3 is down.
+  await page.route('https://ice2.somafm.com/**', (r) => {
+    const i = STATIONS.indexOf(r.request().url());
+    const m = mode(r);
+    hits[i]?.push(m);
+    if (i === 0 || (i === 1 && m === 'plain')) return r.fulfill(audio);
+    return r.abort('accessdenied');
+  });
+  const click = (sel) => page.$eval(sel, (e) => e.click());
+  await click('[data-source="radio"]');
+  if (!(await page.$eval('#musicPow', (e) => e.classList.contains('on')))) await click('#musicPow');
+  await page.waitForTimeout(1500);
+  assert.ok(hits[0].length >= 1, 'station 1 requested');
+  await click('#musicNext');                       // to a station that refuses CORS
+  for (let i = 0; i < 40 && !hits[1].includes('plain'); i++) await page.waitForTimeout(250);
+  assert.ok(hits[1].includes('cors'), `tried with CORS first (${JSON.stringify(hits)})`);
+  assert.ok(hits[1].includes('plain'), `then retried without CORS (${hits[1]})`);
+  assert.equal(await page.$eval('#label', (e) => /UNAVAILABLE/.test(e.textContent)), false);
+  await click('#musicNext');                       // to a station that is down
+  const logs = [];
+  page.on('console', (m) => logs.push(m.text()));
+  await page.waitForFunction(() => /UNAVAILABLE/.test(document.getElementById('label')?.textContent || ''), null, { timeout: 20000, polling: 250 })
+    .catch(async () => { throw new Error(`no UNAVAILABLE label: ${JSON.stringify(hits)} ${await page.$eval('#label', (e) => e.textContent)} ${logs.join(' | ')}`); });
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+await browser.close();
+stopServer();
+for (const r of results) console.log(r.join(' · '));
+if (results.some((r) => r[0] === 'FAIL')) process.exit(1);

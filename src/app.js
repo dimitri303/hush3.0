@@ -3,7 +3,7 @@ import { createPresenceToast } from './ui/presence-toast.js';
 import { initGuestbook, openGuestbook } from './ui/guestbook.js';
 import { images, loadAssets } from './assets/loader.js';
 import { createLayout, hotspots, tracks } from './scene/config.js';
-import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
+import { liveWeatherStatus, londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
 import { createAmbient } from './ui/ambient.js';
 import { createMenu } from './ui/menu.js';
 import { init as init_sceneFx, drawRoomFx, fxSettings } from './render/scene-fx.js';
@@ -22,7 +22,7 @@ import { createReflectionPass } from './render/passes/reflection.js';
 import { createContactShadowPass } from './render/passes/contact-shadows.js';
 import { createDepthPolishPass } from './render/passes/depth-polish.js';
 import { setupUiControls } from './ui/controls.js';
-import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser, getRadioStationName, triggerThunder } from './audio/engine.js';
+import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser, getRadioStationName, triggerThunder, setRadioStatusHandler } from './audio/engine.js';
 
 // v3.1: honour the OS 'Reduce motion' setting (no drift, gentler lightning)
 const reduceMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -392,7 +392,7 @@ fpsChips.forEach((el) => el.addEventListener('click', () => {
   updateUiState();
 }));
 UI.clock.style.display = 'none'; // hidden by default; Settings → Display → Clock shows it
-createPresenceToast(() => gfx.presenceToasts);
+createPresenceToast(() => gfx.presenceToasts && fxSettings.sceneNotes); // Settings → Effects → Building notes
 initGuestbook();
 initCityFx(timeProfile);
 
@@ -1029,16 +1029,29 @@ function resetCtx() {
 // An ambient scene gains nothing from 144fps; this halves or better the work.
 let _lastFrameTs = 0;
 let _lastWorkMs = 0;
+// v3.1: exactly one animation frame is ever queued. It's cancelled when the
+// tab hides and only re-queued on return if none is pending, so a quick
+// hide/show can't leave two render loops running.
+let _rafId = 0;
+function scheduleRender() {
+  if (!_rafId) _rafId = requestAnimationFrame(render);
+}
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { state.lastTs = 0; _lastFrameTs = 0; requestAnimationFrame(render); }
+  if (document.hidden) {
+    if (_rafId) { cancelAnimationFrame(_rafId); _rafId = 0; }
+  } else {
+    state.lastTs = 0; _lastFrameTs = 0;
+    scheduleRender();
+  }
 });
 
 function render(ts) {
+  _rafId = 0;
   if (document.hidden) return; // resumed by visibilitychange
   const frameInterval = 1000 / (gfx.fpsCap || 30);
   // 1.5ms tolerance so a 60Hz display lands cleanly on every 2nd vsync at 30fps
   if (_lastFrameTs && ts - _lastFrameTs < frameInterval - 1.5) {
-    requestAnimationFrame(render);
+    scheduleRender();
     return;
   }
   _lastFrameTs = ts;
@@ -1145,7 +1158,7 @@ function render(ts) {
   if (cityDiag.directTest) drawCityDirect();
   _lastWorkMs = performance.now() - _workStart;
   avgWorkMs = avgWorkMs * 0.92 + _lastWorkMs * 0.08;
-  requestAnimationFrame(render);
+  scheduleRender();
 }
 
 function showLabel(text, color = '#b4f2ff', hold = 1.1) {
@@ -1183,6 +1196,7 @@ function updateUiState() {
   document.querySelectorAll('[data-tvch]').forEach(el => el.classList.toggle('on', +el.dataset.tvch === state.tvCh));
   document.querySelectorAll('[data-weather]').forEach(el => el.classList.toggle('on', !!state.weather[el.dataset.weather]));
   document.getElementById('weatherLive')?.classList.toggle('on', !!state.weatherLive);
+  updateWeatherAge();
   saveSettings(state);
   document.querySelectorAll('[data-theme]').forEach(el => el.classList.toggle('on', el.dataset.theme === state.theme));
   const themeOverlayEl = document.getElementById('themeOverlay');
@@ -1369,8 +1383,19 @@ setupUiControls({
 });
 
 // v3.1: live London weather on the window (LIVE chip in the window card)
+function updateWeatherAge() {
+  const { text, stale } = liveWeatherStatus(state);
+  for (const id of ['weatherAge', 'weatherAgeMenu']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.textContent = text ? (id === 'weatherAgeMenu' ? `· ${text}` : text) : '';
+    el.classList.toggle('stale', stale);
+  }
+}
+setInterval(updateWeatherAge, 60 * 1000); // so 'updated' turns into 'not updated since' on its own
 const liveWeather = startLiveWeather({
   state,
+  onStatus: updateWeatherAge,
   onChange: (w) => {
     updateUiState();
     const name = w.thunderstorm ? 'STORM' : w.snow ? 'SNOW' : w.rain ? 'RAIN' : 'CLEAR';
@@ -1384,6 +1409,11 @@ document.getElementById('weatherLive')?.addEventListener('click', () => {
   showLabel(state.weatherLive ? '[ LIVE WEATHER ]' : '[ LIVE WEATHER OFF ]', '#c7f0ff');
   if (state.weatherLive) liveWeather.refresh();
   updateUiState();
+});
+
+// v3.1: a quiet note when a radio station can't be played at all
+setRadioStatusHandler((status, station) => {
+  if (status === 'unavailable') showLabel(`[ ${(station?.name || 'STATION').toUpperCase()} UNAVAILABLE ]`, '#ffd9a8', 2.2);
 });
 
 // v3.1: the one Settings menu (⚙, the clock, or M)
@@ -1587,5 +1617,5 @@ window.addEventListener('keydown', (e) => {
 loadAssets(UI);
 resize();
 updateUiState();
-requestAnimationFrame(render);
+scheduleRender();
 

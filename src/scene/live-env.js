@@ -59,7 +59,11 @@ let _sun = null;
 export function getSunTimes(date = new Date()) {
   const p = londonParts(date);
   const key = `${p.year}-${p.month}-${p.day}`;
-  if (key !== _sunKey) { _sunKey = key; _sun = sunTimes(date); }
+  // Work from midday UTC on the London date, so a lookup in the first hour after
+  // London midnight during BST (still the previous day in UTC) can't pick up the
+  // previous day's sun. That mattered most on the autumn clock change, when it
+  // left the sunset an hour late for the whole day.
+  if (key !== _sunKey) { _sunKey = key; _sun = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12))); }
   return _sun;
 }
 

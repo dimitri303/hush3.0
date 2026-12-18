@@ -15,13 +15,13 @@ There are no test or lint scripts defined.
 
 ## Architecture
 
-Hush 3.0 is a browser-based cinematic 3D room visualization rendered entirely via Canvas 2D (no WebGL). It renders a lounge interior with interactive hotspots (window, TV, hi-fi, lamp, holographic cube) and a multi-pass post-processing pipeline.
+Hush (currently v3.1) is a browser-based cinematic 3D room visualization rendered entirely via Canvas 2D (no WebGL). It renders a lounge interior with interactive hotspots (window, TV, hi-fi, lamp, holographic cube) and a multi-pass post-processing pipeline.
 
 **Entry point**: `src/main.ts` → `src/app.js`
 
 ### Multi-pass rendering pipeline
 
-`src/app.js` (~3100 lines) is the core render loop. It maintains 9 offscreen canvases — one per effect pass — and composites them onto the main visible canvas each frame:
+`src/app.js` (~3,800 lines) is the core render loop. It maintains 9 offscreen canvases — one per effect pass — and composites them onto the main visible canvas each frame:
 
 | Pass | File | Canvas var | Purpose |
 |------|------|-----------|---------|
@@ -35,7 +35,15 @@ Hush 3.0 is a browser-based cinematic 3D room visualization rendered entirely vi
 | Lens treatment | `src/render/passes/lens.js` | `lensCanvas` | Film grain, chromatic aberration, halation |
 | Depth polish | `src/render/passes/depth-polish.js` | `depthCanvas` | Focal depth enhancement |
 
-Each pass module exports a factory that returns a `render` function and a `composite` function. Heavy passes (atmosphere, material, reflection) are throttled — they only re-render every Nth frame.
+Each pass module exports a factory that returns a `render` function and a `composite` function. Heavy passes (atmosphere, material, reflection) are throttled — they only re-render every Nth frame. The pass order and the debug preview logic live in one `runPass` table inside `render()`.
+
+### Performance rules (v3.1)
+
+- **Frame cap:** `gfx.fpsCap` (30 default, 60 optional via the bottom-left menu, saved in localStorage). Rendering stops while the tab is hidden.
+- **No per-frame blur filters:** bloom, atmosphere, light wrap and reflection blur once per pass render into a `createBlurCache` (`src/render/passes/blur-cache.js`), and composite with a plain `drawImage`. Don't add `ctx.filter = 'blur(...)'` to a composite function.
+- **No per-frame `shadowBlur` on props:** `drawImageFit` with a `shadow` option bakes the image plus its shadow into a sprite per render scale. The clock text glow is baked once a minute.
+- **Adaptive quality** is judged on measured render work per frame against the frame cap budget, not on the frame interval.
+- **Assets:** props are resized WebP (aspect ratio kept, so layout values still apply). The anime video loads only when that channel plays. Debug panels are loaded on first use (Ctrl+Shift+G, L).
 
 ### Key modules
 

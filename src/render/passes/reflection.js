@@ -1,3 +1,5 @@
+import { createBlurCache } from './blur-cache.js';
+
 export function createReflectionPass(deps) {
   const {
     gfx,
@@ -148,7 +150,7 @@ export function createReflectionPass(deps) {
     rx.restore();
   }
 
-  function renderReflectionPass() {
+  function renderReflectionPassInner() {
     clearReflectionCanvas();
     if (!gfx.reflections && !gfx.reflectionsPreview) return;
     drawFloorWindowReflection();
@@ -163,8 +165,8 @@ export function createReflectionPass(deps) {
     cx.save();
     cx.globalAlpha = 1;
     cx.globalCompositeOperation = 'screen';
-    cx.filter = gfx.transitioning ? 'none' : 'blur(3px)';
-    cx.drawImage(reflectionCanvas, 0, 0, reflectionCanvas.width, reflectionCanvas.height, 0, 0, RW, RH);
+    const b = blurCache.canvas; // pre-blurred at render time (v3.1)
+    cx.drawImage(b, 0, 0, b.width, b.height, 0, 0, RW, RH);
     cx.restore();
     cx.save();
     cx.globalAlpha = 0.12;
@@ -185,6 +187,12 @@ export function createReflectionPass(deps) {
       cx.fillRect(RW * 0.25, 0, RW * 0.50, RH);
       cx.restore();
     }
+  }
+
+  const blurCache = createBlurCache(1);
+  function renderReflectionPass() {
+    renderReflectionPassInner();
+    blurCache.update(reflectionCanvas, 3);
   }
 
   return { renderReflectionPass, compositeReflections };

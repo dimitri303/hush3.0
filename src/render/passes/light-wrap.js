@@ -1,3 +1,5 @@
+import { createBlurCache } from './blur-cache.js';
+
 export function createLightWrapPass(deps) {
   const {
     gfx,
@@ -150,7 +152,7 @@ export function createLightWrapPass(deps) {
     lx.restore();
   }
 
-  function renderLightWrapPass() {
+  function renderLightWrapPassInner() {
     clearLightCanvas();
     if (!gfx.lightWrap && !gfx.lightWrapPreview) return;
     drawWrapWindowLight();
@@ -164,8 +166,8 @@ export function createLightWrapPass(deps) {
     cx.save();
     cx.globalAlpha = 1;
     cx.globalCompositeOperation = 'screen';
-    cx.filter = gfx.transitioning ? 'none' : 'blur(6px)';
-    cx.drawImage(lightCanvas, 0, 0, lightCanvas.width, lightCanvas.height, 0, 0, RW, RH);
+    const b = blurCache.canvas; // pre-blurred at render time (v3.1)
+    cx.drawImage(b, 0, 0, b.width, b.height, 0, 0, RW, RH);
     cx.restore();
     cx.save();
     cx.globalAlpha = 0.14;
@@ -173,6 +175,12 @@ export function createLightWrapPass(deps) {
     cx.filter = 'none';
     cx.drawImage(lightCanvas, 0, 0, lightCanvas.width, lightCanvas.height, 0, 0, RW, RH);
     cx.restore();
+  }
+
+  const blurCache = createBlurCache(0.5);
+  function renderLightWrapPass() {
+    renderLightWrapPassInner();
+    blurCache.update(lightCanvas, 6);
   }
 
   return { renderLightWrapPass, compositeLightWrap };

@@ -5,7 +5,6 @@ import { images, loadAssets } from './assets/loader.js';
 import { createLayout, hotspots, tracks } from './scene/config.js';
 import { clamp, lerp, ease, rr, gaussian, mixColor } from './core/math.js';
 import { setupDebugControls } from './debug/controls.js';
-import { createDebugPanel } from './debug/panel.js';
 import { createBloomPass } from './render/passes/bloom.js';
 import { createAtmospherePass } from './render/passes/atmosphere.js';
 import { createLightWrapPass } from './render/passes/light-wrap.js';
@@ -26,7 +25,6 @@ import {
   lightMasks, CITY_LIGHT_MASKS, resetMaskZones, invalidateLightCache,
   cityDiag,
 } from './render/city-fx.js';
-import { initCityPanel } from './debug/city-panel.js';
 import {
   cityClaritySettings, getAtmMult, getRefMult, getGlassMult, getDepthMult,
   drawSkylineClarityPass, drawAtmosphereInfluence,
@@ -41,15 +39,15 @@ import {
   drawSpeakerDrivers, drawSpeakerCalibOverlay, saveSpeakerDrivers,
 } from './render/speaker-drivers.js';
 
-const VERSION = 'A2.3-CINEMATIC-VISUAL-PASS';
-const BUILD_STAMP = 'A2.3-CINEMATIC-VISUAL-PASS | 2026-04-28 19:27:56 UTC';
+const VERSION = '3.1-STREAMLINE';
+const BUILD_STAMP = '3.1-STREAMLINE | 2026-12-18';
 const RW = 1920, RH = 1080;
 const canvas = document.getElementById('c');
 let cx = canvas.getContext('2d');
 
 // Hidden video element for anime channel
 const animeVideo = document.createElement('video');
-animeVideo.src = 'assets/anime-video.mp4';
+const ANIME_VIDEO_SRC = 'assets/anime-video.mp4'; // v3.1: src set on first play
 
 // ── GFX / BLOOM SETTINGS ──────────────────────────────
 const gfx = {
@@ -101,6 +99,7 @@ const gfx = {
   renderQuality: true,
   qualityMode: '900p',
   adaptiveQuality: true,
+  fpsCap: (() => { try { return Number(localStorage.getItem('hush.fpsCap')) === 60 ? 60 : 30; } catch { return 30; } })(),
   renderScale: 1.0,
   lensTreatment: true,
   lensPreview: false,
@@ -252,6 +251,7 @@ const rcx = renderCanvas.getContext('2d');
 const visibleCtx = canvas.getContext('2d');
 let frameCount = 0;
 let avgFrameMs = 16.7;
+let avgWorkMs = 8;
 let debugPanel = { sync: () => {} };
 let lowFpsStreak = 0;
 let highFpsStreak = 0;
@@ -310,13 +310,10 @@ function resetPassContext(ctx) {
 }
 
 function resetLogicalTransform() {
+  // v3.1: during a frame cx is always the render target at render scale,
+  // whether that is rcx or (when sizes match) the visible canvas itself.
   const s = getRenderScale();
-  // Always use the active render scale — works whether cx is rcx or visibleCtx
-  if (cx === rcx) {
-    cx.setTransform(s, 0, 0, s, 0, 0);
-  } else {
-    cx.setTransform(1, 0, 0, 1, 0, 0);
-  }
+  cx.setTransform(s, 0, 0, s, 0, 0);
 }
 
 function configureSupersampleCanvas() {
@@ -333,14 +330,21 @@ function configureSupersampleCanvas() {
 
 function beginSupersampledRender() {
   const scale = configureSupersampleCanvas();
-  // Always render offscreen — even at 1x this lets us control the pipeline cleanly
-  cx = rcx;
+  // v3.1: when the render size already equals the visible canvas size, draw
+  // straight to it and skip the full-frame copy in endSupersampledRender.
+  const offscreen = renderCanvas.width !== canvas.width || renderCanvas.height !== canvas.height;
+  cx = offscreen ? rcx : visibleCtx;
   cx.setTransform(scale, 0, 0, scale, 0, 0);
   cx.clearRect(0, 0, RW, RH);
-  return { scale, offscreen: true };
+  return { scale, offscreen };
 }
 
 function endSupersampledRender(info) {
+  if (!info.offscreen) {
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx = visibleCtx;
+    return;
+  }
   visibleCtx.save();
   visibleCtx.setTransform(1, 0, 0, 1, 0, 0);
   visibleCtx.clearRect(0, 0, canvas.width, canvas.height);
@@ -353,11 +357,20 @@ function endSupersampledRender(info) {
 animeVideo.loop = true;
 animeVideo.muted = true;
 animeVideo.playsInline = true;
-animeVideo.preload = 'auto';
+animeVideo.preload = 'none';
 animeVideo.style.display = 'none';
 document.body.appendChild(animeVideo);
 
 const UI = createUi();
+
+// v3.1: frame cap chips in the bottom-left quality menu (choice is remembered)
+const fpsChips = Array.from(document.querySelectorAll('[data-fps]'));
+fpsChips.forEach((el) => el.addEventListener('click', () => {
+  gfx.fpsCap = Number(el.dataset.fps) === 60 ? 60 : 30;
+  try { localStorage.setItem('hush.fpsCap', String(gfx.fpsCap)); } catch {}
+  showLabel(`[ ${gfx.fpsCap} FPS ]`, '#b8f3ff', 1);
+  updateUiState();
+}));
 UI.clock.style.display = 'none'; // hidden by default; press C to show
 createPresenceToast(() => gfx.presenceToasts);
 initGuestbook();
@@ -652,9 +665,47 @@ function resize() {
 }
 addEventListener('resize', resize);
 
+// v3.1: props never move, but shadowBlur is one of the slowest Canvas 2D
+// operations. Each prop is baked once (image + its drop shadow) into a sprite
+// at the current render scale; per frame it is a single plain drawImage.
+// Shadows are in device pixels, exactly as before, so the result matches.
+const _propSprites = new Map();
+function getPropSprite(key, img, w, h, sh) {
+  const s = getRenderScale();
+  const id = `${key}|${w}|${h}|${s}|${sh.color}|${sh.blur}|${sh.x}|${sh.y}`;
+  let sp = _propSprites.get(id);
+  if (sp) return sp;
+  const blur = sh.blur || 12, ox = sh.x || 0, oy = sh.y || 6; // same defaults as before
+  const pad = Math.ceil(blur * 1.5 + Math.max(Math.abs(ox), Math.abs(oy)) + 2);
+  const c = document.createElement('canvas');
+  c.width  = Math.ceil(w * s) + pad * 2;
+  c.height = Math.ceil(h * s) + pad * 2;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.shadowColor = sh.color || 'rgba(0,0,0,.35)';
+  g.shadowBlur = blur;
+  g.shadowOffsetX = ox;
+  g.shadowOffsetY = oy;
+  g.drawImage(img, pad, pad, w * s, h * s);
+  // Quality changes or layout dragging create new sizes; keep memory bounded
+  if (_propSprites.size > 48) _propSprites.clear();
+  sp = { canvas: c, pad: pad / s, s };
+  _propSprites.set(id, sp);
+  return sp;
+}
+
 function drawImageFit(key, x, y, w, h, opts = {}) {
   const img = images[key];
   if (!img || !img.complete || !img.naturalWidth) return;
+  if (opts.shadow && !opts.rotate) {
+    const sp = getPropSprite(key, img, w, h, opts.shadow);
+    const prevAlpha = cx.globalAlpha;
+    cx.globalAlpha = opts.alpha ?? 1;
+    cx.drawImage(sp.canvas, x - sp.pad, y - sp.pad, sp.canvas.width / sp.s, sp.canvas.height / sp.s);
+    cx.globalAlpha = prevAlpha;
+    return;
+  }
   cx.save();
   cx.globalAlpha = opts.alpha ?? 1;
   if (opts.shadow) {
@@ -695,29 +746,40 @@ function drawClockAsset() {
   const tx = s.x + s.w / 2;
   const ty = s.y + s.h / 2;
 
-  cx.save();
-  cx.font = `bold ${fontSize}px 'Courier New', Courier, monospace`;
-  cx.textAlign = 'center';
-  cx.textBaseline = 'middle';
+  const sp = getClockTextSprite(timeStr, fontSize, s.w);
+  cx.drawImage(sp.canvas, tx - sp.cw / 2, ty - sp.ch / 2, sp.cw, sp.ch);
+}
 
-  // Outer glow pass
-  cx.shadowColor = 'rgba(60,200,255,0.55)';
-  cx.shadowBlur = 16;
-  cx.fillStyle = 'rgba(80,200,255,0.35)';
-  cx.fillText(timeStr, tx, ty);
-
-  // Mid glow pass
-  cx.shadowColor = 'rgba(100,220,255,0.85)';
-  cx.shadowBlur = 8;
-  cx.fillStyle = '#9ce8ff';
-  cx.fillText(timeStr, tx, ty);
-
-  // Crisp core text
-  cx.shadowBlur = 0;
-  cx.fillStyle = '#d8f8ff';
-  cx.fillText(timeStr, tx, ty);
-
-  cx.restore();
+// v3.1: the clock text only changes once a minute, so its two glow passes are
+// rendered into a sprite and reused until the time or render scale changes.
+let _clockSprite = null;
+function getClockTextSprite(timeStr, fontSize, screenW) {
+  const sc = getRenderScale();
+  if (_clockSprite && _clockSprite.key === `${timeStr}|${fontSize}|${sc}`) return _clockSprite;
+  const pad = 24; // logical px around the text for the 16px glow
+  const cw = screenW * 2 + pad * 2, ch = fontSize + pad * 2;
+  const c = _clockSprite?.canvas || document.createElement('canvas');
+  c.width = Math.ceil(cw * sc); c.height = Math.ceil(ch * sc);
+  const g = c.getContext('2d');
+  g.setTransform(sc, 0, 0, sc, 0, 0);
+  g.clearRect(0, 0, cw, ch);
+  g.font = `bold ${fontSize}px 'Courier New', Courier, monospace`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const tx = cw / 2, ty = ch / 2;
+  g.shadowColor = 'rgba(60,200,255,0.55)';
+  g.shadowBlur = 16;
+  g.fillStyle = 'rgba(80,200,255,0.35)';
+  g.fillText(timeStr, tx, ty);
+  g.shadowColor = 'rgba(100,220,255,0.85)';
+  g.shadowBlur = 8;
+  g.fillStyle = '#9ce8ff';
+  g.fillText(timeStr, tx, ty);
+  g.shadowBlur = 0;
+  g.fillStyle = '#d8f8ff';
+  g.fillText(timeStr, tx, ty);
+  _clockSprite = { key: `${timeStr}|${fontSize}|${sc}`, canvas: c, cw, ch };
+  return _clockSprite;
 }
 
 function updateClock(dt) {
@@ -1539,6 +1601,7 @@ function drawRain(x, y, w, h) {
   const intensityMul = storm ? 1.35 : 1.0;
   const windAngle = windX + Math.sin(state.t * 0.11) * 0.022;
 
+  const nearGrads = new Map(); // v3.1: keyed by rounded drop length, reused via translate
   rainLayers.forEach((layer, li) => {
     const lineW = li === 0 ? 0.55 : li === 1 ? 0.85 : 1.1;
     // Precompute colour string once per layer to avoid repeated array-to-string coercion
@@ -1559,20 +1622,33 @@ function drawRain(x, y, w, h) {
       if (li < 2) {
         // Far/mid layers: solid stroke — gradient is imperceptible at ≤0.85 px width
         cx.strokeStyle = `rgba(${colStr},${alpha * 0.55})`;
+        cx.beginPath();
+        cx.moveTo(px, py);
+        cx.lineTo(ex, ey);
+        cx.stroke();
       } else {
-        // Near layer: keep gradient for the bright-core / fading-tail look
-        const g = cx.createLinearGradient(px, py, ex, ey);
-        g.addColorStop(0,   `rgba(${colStr},${alpha * 0.10})`);
-        g.addColorStop(0.2, `rgba(${colStr},${alpha * 0.85})`);
-        g.addColorStop(0.6, `rgba(${colStr},${alpha * 0.55})`);
-        g.addColorStop(1,   'transparent');
+        // Near layer: bright-core / fading-tail gradient. Built once per drop
+        // length in drop-local space; per-drop alpha goes through globalAlpha.
+        const lk = Math.round(d.len);
+        let g = nearGrads.get(lk);
+        if (!g) {
+          g = cx.createLinearGradient(0, 0, windAngle * lk * 3, lk);
+          g.addColorStop(0,   `rgba(${colStr},0.10)`);
+          g.addColorStop(0.2, `rgba(${colStr},0.85)`);
+          g.addColorStop(0.6, `rgba(${colStr},0.55)`);
+          g.addColorStop(1,   `rgba(${colStr},0)`);
+          nearGrads.set(lk, g);
+        }
+        cx.globalAlpha = Math.min(1, alpha);
         cx.strokeStyle = g;
+        cx.translate(px, py);
+        cx.beginPath();
+        cx.moveTo(0, 0);
+        cx.lineTo(ex - px, ey - py);
+        cx.stroke();
+        cx.translate(-px, -py);
+        cx.globalAlpha = 1;
       }
-
-      cx.beginPath();
-      cx.moveTo(px, py);
-      cx.lineTo(ex, ey);
-      cx.stroke();
 
       // Tiny splash at bottom of near-layer drops that hit the sill
       if (li === 2 && py + d.len > y + h * 0.92 && py + d.len < y + h + 4) {
@@ -1956,131 +2032,25 @@ function drawGraphicsDebugOverlay() {
   debugPanel.sync();
 }
 
-function _unused_drawGraphicsDebugOverlay_legacy() {
-  if (!gfx.debug) return;
-  cx.save();
-  resetLogicalTransform();
-  const bx = 16, by = 16, bw = 840, bh = 1020;
-  cx.fillStyle = 'rgba(5,8,16,0.85)';
-  cx.fillRect(bx, by, bw, bh);
-  cx.fillStyle = 'rgba(180,120,255,0.95)';
-  cx.font = '13px monospace';
-  cx.fillText('GRAPHICS DEBUG  (Ctrl+Shift+G)', bx + 16, by + 24);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Bloom: ${gfx.bloom ? 'ON' : 'OFF'}   Preview mask: ${gfx.bloomPreview ? 'ON' : 'OFF'}`, bx + 16, by + 50);
-  cx.fillText(`Strength: ${gfx.bloomStrength.toFixed(2)}   Blur: ${gfx.bloomBlur}px`, bx + 16, by + 70);
-  const src = gfx.sources;
-  cx.fillText(`Sources: 1 City [${src.city?'ON':'OFF'}]  2 Window [${src.window?'ON':'OFF'}]  3 TV [${src.tv?'ON':'OFF'}]`, bx + 16, by + 92);
-  cx.fillText(`         4 Holo [${src.holo?'ON':'OFF'}]  5 HiFi [${src.hifi?'ON':'OFF'}]`, bx + 16, by + 110);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('B bloom | M mask | [ ] strength | - + blur | 1-5 sources', bx + 16, by + 132);
-  // Shadow section
-  cx.fillStyle = 'rgba(255,180,80,0.9)';
-  cx.fillText('── CONTACT SHADOWS ──', bx + 16, by + 158);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Shadows: ${gfx.contactShadows ? 'ON' : 'OFF'}   Preview: ${gfx.contactPreview ? 'ON' : 'OFF'}`, bx + 16, by + 178);
-  cx.fillText(`Contact strength: ${gfx.contactStrength.toFixed(2)}   AO strength: ${gfx.aoStrength.toFixed(2)}`, bx + 16, by + 198);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('C shadows | V shadow mask | , . contact str | < > AO str', bx + 16, by + 220);
-  cx.fillText('6 chair | 7 rack+deck | 8 TV | 9 table+props | 0 lamp', bx + 16, by + 240);
-  // Atmosphere section
-  cx.fillStyle = 'rgba(100,220,180,0.9)';
-  cx.fillText('── ATMOSPHERE ──', bx + 16, by + 264);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Atmosphere: ${gfx.atmosphere ? 'ON' : 'OFF'}   Preview: ${gfx.atmospherePreview ? 'ON' : 'OFF'}`, bx + 16, by + 284);
-  cx.fillText(`Floor: ${gfx.floorHazeStrength.toFixed(2)}   Mid: ${gfx.midHazeStrength.toFixed(2)}   Back: ${gfx.backFogStrength.toFixed(2)}`, bx + 16, by + 304);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('A atmosphere | N air mask | J/K floor | U/I mid | O/P back fog', bx + 16, by + 324);
-  // Light wrap section
-  cx.fillStyle = 'rgba(255,185,110,0.9)';
-  cx.fillText('── LIGHT WRAP ──', bx + 16, by + 350);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Light wrap: ${gfx.lightWrap ? 'ON' : 'OFF'}   Preview: ${gfx.lightWrapPreview ? 'ON' : 'OFF'}`, bx + 16, by + 370);
-  cx.fillText(`Window: ${gfx.wrapWindowStrength.toFixed(2)}   Lamp: ${gfx.wrapLampStrength.toFixed(2)}   TV: ${gfx.wrapTvStrength.toFixed(2)}   Ambient: ${gfx.wrapAmbientStrength.toFixed(2)}`, bx + 16, by + 390);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('R wrap | T wrap mask | Z/X window | D/F lamp | G/H TV | Q/W ambient | Y groups', bx + 16, by + 410);
-  // Material section
-  cx.fillStyle = 'rgba(255,220,160,0.9)';
-  cx.fillText('── MATERIAL RESPONSE ──', bx + 16, by + 436);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Materials: ${gfx.materialResponse ? 'ON' : 'OFF'}   Preview: ${gfx.materialPreview ? 'ON' : 'OFF'}`, bx + 16, by + 456);
-  cx.fillText(`Str: ${gfx.materialStrength.toFixed(2)}  Wood: ${gfx.woodSheenStrength.toFixed(2)}  Glass: ${gfx.glassSheenStrength.toFixed(2)}  Metal: ${gfx.metalGlintStrength.toFixed(2)}  Leather: ${gfx.leatherSheenStrength.toFixed(2)}`, bx + 16, by + 476);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('E material | L mask | Shift+M/N str | Shift+W/E wood | Shift+G/H glass | Shift+T/Y metal | Shift+C/V leather', bx + 16, by + 496);
-  // Reflection section
-  cx.fillStyle = 'rgba(140,210,255,0.9)';
-  cx.fillText('── REFLECTIONS ──', bx + 16, by + 522);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Reflections: ${gfx.reflections ? 'ON' : 'OFF'}   Preview: ${gfx.reflectionsPreview ? 'ON' : 'OFF'}`, bx + 16, by + 542);
-  cx.fillText(`Floor: ${gfx.floorReflectionStrength.toFixed(2)}  Table: ${gfx.tableReflectionStrength.toFixed(2)}  TV: ${gfx.tvReflectionStrength.toFixed(2)}  Holo: ${gfx.holoReflectionStrength.toFixed(2)}  Lamp: ${gfx.lampReflectionStrength.toFixed(2)}`, bx + 16, by + 562);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+R reflections | Shift+L mask | Alt+1/2 floor | Alt+3/4 table | Alt+5/6 TV | Alt+7/8 holo | Alt+9/0 lamp', bx + 16, by + 578);
-  // Colour grade section
-  cx.fillStyle = 'rgba(255,230,180,0.9)';
-  cx.fillText('── COLOUR GRADE ──', bx + 16, by + 604);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Grade: ${gfx.colourGrade ? 'ON' : 'OFF'}   Preview: ${gfx.gradePreview ? 'ON' : 'OFF'}   Str: ${gfx.gradeStrength.toFixed(2)}   Contrast: ${gfx.contrastStrength.toFixed(2)}`, bx + 16, by + 624);
-  cx.fillText(`Shadows: ${gfx.shadowTintStrength.toFixed(2)}   Warm: ${gfx.warmMidStrength.toFixed(2)}   Cyan: ${gfx.cyanLiftStrength.toFixed(2)}   Vignette: ${gfx.vignetteStrength.toFixed(2)}`, bx + 16, by + 644);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+G grade | Shift+P mask | Alt+Q/W str | Alt+A/S contrast | Alt+Z/X shadows | Alt+C/V warm | Alt+B/N cyan | Alt+,/. vignette', bx + 16, by + 660);
-  // Supersampling
-  const sampleRes = gfx.supersampling
-    ? `${Math.round(RW * gfx.supersampleScale)}×${Math.round(RH * gfx.supersampleScale)} → ${RW}×${RH}`
-    : `${RW}×${RH} (native)`;
-  cx.fillStyle = 'rgba(180,220,255,0.9)';
-  cx.fillText(`Supersampling: ${gfx.supersampling ? 'ON' : 'OFF'}   Scale: ${gfx.supersampleScale.toFixed(2)}×   Render: ${sampleRes}`, bx + 16, by + 690);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+S supersampling | Alt+[ / Alt+] scale', bx + 16, by + 710);
-  // Lens section
-  cx.fillStyle = 'rgba(200,230,200,0.9)';
-  cx.fillText('── LENS TREATMENT ──', bx + 16, by + 736);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Lens: ${gfx.lensTreatment ? 'ON' : 'OFF'}   Grain: ${gfx.grain ? 'ON' : 'OFF'}   Chroma: ${gfx.chromaticAberration ? 'ON' : 'OFF'}   Halation: ${gfx.halation ? 'ON' : 'OFF'}   Scan: ${gfx.scanTexture ? 'ON' : 'OFF'}`, bx + 16, by + 756);
-  cx.fillText(`Grain: ${gfx.grainStrength.toFixed(3)}   Chroma: ${gfx.chromaStrength.toFixed(2)}   Halation: ${gfx.halationStrength.toFixed(2)}   Scan: ${gfx.scanTextureStrength.toFixed(3)}`, bx + 16, by + 774);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+O lens | Shift+I lens mask | Alt+G/H grain | Alt+J/K chroma | Alt+Y/U halation | Shift+V scan', bx + 16, by + 790);
-  // Micro-motion section
-  cx.fillStyle = 'rgba(180,255,200,0.9)';
-  cx.fillText('── MICRO-MOTION ──', bx + 16, by + 816);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Motion: ${gfx.microMotion ? 'ON' : 'OFF'}   Strength: ${gfx.microMotionStrength.toFixed(2)}   Neon: ${gfx.neonBreathStrength.toFixed(2)}   Lamp: ${gfx.lampFlickerStrength.toFixed(2)}   TV: ${gfx.tvFlickerStrength.toFixed(2)}`, bx + 16, by + 836);
-  cx.fillText(`Haze drift: ${gfx.hazeDriftStrength.toFixed(2)}   Refl shimmer: ${gfx.reflectionShimmerStrength.toFixed(2)}   Mat shimmer: ${gfx.materialShimmerStrength.toFixed(2)}`, bx + 16, by + 854);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+M motion | Alt+M/N strength | Alt+E/R neon | Alt+D/F lamp | Alt+T/Y TV | Alt+U/I haze | Alt+O/P refl', bx + 16, by + 872);
-  // Depth polish section
-  cx.fillStyle = 'rgba(200,240,200,0.9)';
-  cx.fillText('── DEPTH POLISH ──', bx + 16, by + 898);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  cx.fillText(`Depth: ${gfx.depthPolish ? 'ON' : 'OFF'}   Preview: ${gfx.depthPreview ? 'ON' : 'OFF'}   Str: ${gfx.depthStrength.toFixed(2)}   BG: ${gfx.backgroundSoftness.toFixed(2)}   FG: ${gfx.foregroundSoftness.toFixed(2)}`, bx + 16, by + 918);
-  cx.fillText(`Mid clarity: ${gfx.midgroundClarity.toFixed(2)}   Vignette: ${gfx.depthVignetteStrength.toFixed(2)}`, bx + 16, by + 936);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+D depth | Shift+B mask | Alt+D/F str | Alt+Z/X BG | Alt+C/V FG | Alt+R/T mid | Alt+[/] vignette', bx + 16, by + 954);
-  // Render quality section
-  cx.fillStyle = 'rgba(255,240,180,0.9)';
-  cx.fillText('── RENDER QUALITY ──', bx + 16, by + 980);
-  cx.fillStyle = 'rgba(220,230,255,0.9)';
-  const qW = getRenderWidth(), qH = getRenderHeight();
-  cx.fillText(`Quality: ${getQualityLabel()}   Scale: ${getRenderScale().toFixed(3)}   Internal: ${qW}×${qH}`, bx + 16, by + 1000);
-  cx.fillText(`Adaptive: ${gfx.adaptiveQuality ? 'ON' : 'OFF'}   Frame: ${avgFrameMs.toFixed(1)}ms`, bx + 16, by + 1018);
-  cx.fillStyle = 'rgba(170,180,210,0.78)';
-  cx.fillText('Shift+Q cycle quality | F1 720p | F2 900p | F3 1080p', bx + 16, by + 1036);
-  cx.restore();
-}
 
 function applyAdaptiveQuality(dt) {
   if (!gfx.adaptiveQuality || !gfx.renderQuality) return;
   if (!dt || !Number.isFinite(dt)) return;
 
+  // v3.1: with a frame cap, dt sits at the cap interval even on fast machines,
+  // so step down when frames arrive late and step up when the measured
+  // per-frame work leaves plenty of headroom.
   const frameMs = dt * 1000;
   avgFrameMs = avgFrameMs * 0.92 + frameMs * 0.08;
+  const capMs = 1000 / (gfx.fpsCap || 30);
 
   if (adaptiveCooldown > 0) {
     adaptiveCooldown -= dt;
     return;
   }
 
-  const lowThresholdMs = 24;   // ~42 FPS sustained
-  const highThresholdMs = 15;  // ~66 FPS sustained
+  const lowThresholdMs = capMs * 1.35;  // frames regularly missing the cap
+  const highThresholdMs = capMs * 0.45; // work well inside the budget
   const qualityOrder = ['900p', '1080p'];
   const idx = qualityOrder.indexOf(gfx.qualityMode);
   if (idx === -1) return;
@@ -2088,7 +2058,7 @@ function applyAdaptiveQuality(dt) {
   if (avgFrameMs > lowThresholdMs) {
     lowFpsStreak += 1;
     highFpsStreak = 0;
-  } else if (avgFrameMs < highThresholdMs) {
+  } else if (avgWorkMs < highThresholdMs) {
     highFpsStreak += 1;
     lowFpsStreak = 0;
   } else {
@@ -2117,9 +2087,12 @@ function applyAdaptiveQuality(dt) {
 function getAdaptiveIntervals() {
   if (gfx.transitioning) return { contact: 9999, heavy: 9999, lens: 1 / 20 };
   if (!gfx.adaptiveQuality) return { contact: 1 / 30, heavy: 1 / 30, lens: 1 / 20 };
-  if (avgFrameMs > 30) return { contact: 1 / 14, heavy: 1 / 12, lens: 1 / 10 };
-  if (avgFrameMs > 24) return { contact: 1 / 20, heavy: 1 / 18, lens: 1 / 14 };
-  if (avgFrameMs > 18) return { contact: 1 / 24, heavy: 1 / 24, lens: 1 / 18 };
+  // v3.1: judged on measured per-frame work against the frame-cap budget, so a
+  // capped 30fps frame rate is not mistaken for a struggling machine.
+  const budget = 1000 / (gfx.fpsCap || 30);
+  if (avgWorkMs > budget * 0.90) return { contact: 1 / 14, heavy: 1 / 12, lens: 1 / 10 };
+  if (avgWorkMs > budget * 0.70) return { contact: 1 / 20, heavy: 1 / 18, lens: 1 / 14 };
+  if (avgWorkMs > budget * 0.55) return { contact: 1 / 24, heavy: 1 / 24, lens: 1 / 18 };
   return { contact: 1 / 30, heavy: 1 / 30, lens: 1 / 20 };
 }
 
@@ -3261,10 +3234,27 @@ function drawCinematicGradePass() {
   cx.restore();
 }
 
+// v3.1: frame cap (30fps default, 60 optional) and no rendering while hidden.
+// An ambient scene gains nothing from 144fps; this halves or better the work.
+let _lastFrameTs = 0;
+let _lastWorkMs = 0;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { state.lastTs = 0; _lastFrameTs = 0; requestAnimationFrame(render); }
+});
+
 function render(ts) {
+  if (document.hidden) return; // resumed by visibilitychange
+  const frameInterval = 1000 / (gfx.fpsCap || 30);
+  // 1.5ms tolerance so a 60Hz display lands cleanly on every 2nd vsync at 30fps
+  if (_lastFrameTs && ts - _lastFrameTs < frameInterval - 1.5) {
+    requestAnimationFrame(render);
+    return;
+  }
+  _lastFrameTs = ts;
+  const _workStart = performance.now();
   frameCount += 1;
 
-  const dt = state.lastTs ? Math.min(0.033, (ts - state.lastTs) / 1000) : 0.016;
+  const dt = state.lastTs ? Math.min(0.05, (ts - state.lastTs) / 1000) : 0.016;
   state.lastTs = ts;
   state.t = ts / 1000;
   updateClock(dt);
@@ -3314,122 +3304,35 @@ function render(ts) {
   resetCtx(); drawMicroLifePass();
   resetCtx(); drawCinematicGradePass();
 
-  // Contact shadow pass
-  if (updateContactPass) renderContactShadowPass();
-  if (gfx.contactPreview && gfx.debug) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#1a1a1f'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(shadowCanvas, 0, 0, shadowCanvas.width, shadowCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else {
-    resetCtx(); compositeContactShadows(); // [1] shadowCanvas → rcx (multiply)
-    drawShadowAnchorDebug();
-  }
-
-  // Atmosphere pass — after shadows, before bloom
-  if (updateHeavyPasses) renderAtmospherePass();
-  if (gfx.atmospherePreview && gfx.debug && !gfx.contactPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#0b0b10'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(airCanvas, 0, 0, airCanvas.width, airCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview) {
-    resetCtx(); compositeAtmosphere(); // [2] airCanvas → rcx (screen + source-over)
-  }
-
-  // Light wrap pass — after atmosphere, before bloom
-  if (updateHeavyPasses) renderLightWrapPass();
-  if (gfx.lightWrapPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#090910'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(lightCanvas, 0, 0, lightCanvas.width, lightCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview) {
-    resetCtx(); compositeLightWrap(); // [3] lightCanvas → rcx (screen + lighter)
-  }
-
-  // Material response pass — after light wrap, before bloom
-  if (updateHeavyPasses) renderMaterialPass();
-  if (gfx.materialPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#08080d'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(materialCanvas, 0, 0, materialCanvas.width, materialCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview) {
-    resetCtx(); compositeMaterialResponse(); // [4] materialCanvas → rcx (screen)
-  }
-
-  // Reflection pass — after material, before bloom
-  if (updateHeavyPasses) renderReflectionPass();
-  if (gfx.reflectionsPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#07070c'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(reflectionCanvas, 0, 0, reflectionCanvas.width, reflectionCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview) {
-    resetCtx(); compositeReflections(); // [5] reflectionCanvas → rcx (screen + lighter)
-  }
-
-  // Bloom — on top of everything
-  if (updateHeavyPasses) renderBloomPass();
-  if (gfx.bloomPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.drawImage(glowCanvas, 0, 0, glowCanvas.width, glowCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview) {
-    resetCtx(); compositeBloom(); // [6] glowCanvas → rcx (screen)
-  }
-
-  // Colour grade — final pass, after bloom, before debug overlays
-  if (updateHeavyPasses) renderColourGradePass();
-  if (gfx.gradePreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview && !gfx.bloomPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#101014'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(gradeCanvas, 0, 0, gradeCanvas.width, gradeCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.gradePreview) {
-    resetCtx(); compositeColourGrade(); // [7] gradeCanvas → rcx (multiply/screen/soft-light)
-  }
-
-  // Depth polish — after grade, before lens
-  if (updateHeavyPasses) renderDepthPolishPass();
-  if (gfx.depthPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview && !gfx.bloomPreview && !gfx.gradePreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#101014'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(depthCanvas, 0, 0, depthCanvas.width, depthCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview && !gfx.bloomPreview && !gfx.gradePreview) {
-    resetCtx(); compositeDepthPolish(); // [8] depthCanvas → rcx (soft-light/overlay)
-  }
-
-  // Lens treatment — final optical pass, after grade, before debug
-  if (updateLensPass) renderLensPass();
-  if (gfx.lensPreview && gfx.debug && !gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview && !gfx.bloomPreview && !gfx.gradePreview && !gfx.depthPreview) {
-    cx.save();
-    resetLogicalTransform();
-    cx.clearRect(0, 0, RW, RH);
-    cx.fillStyle = '#101014'; cx.fillRect(0, 0, RW, RH);
-    cx.drawImage(lensCanvas, 0, 0, lensCanvas.width, lensCanvas.height, 0, 0, RW, RH);
-    cx.restore();
-  } else if (!gfx.contactPreview && !gfx.atmospherePreview && !gfx.lightWrapPreview && !gfx.materialPreview && !gfx.reflectionsPreview && !gfx.bloomPreview && !gfx.gradePreview && !gfx.depthPreview) {
-    resetCtx(); compositeLensTreatment(); // [9] lensCanvas → rcx (grain/chroma/halation)
-  }
+  // Post passes in pipeline order. In debug mode a pass can be previewed on its
+  // own: the first active preview replaces the frame and later passes are skipped.
+  // (v3.1: one table + helper instead of nine hand-written if/else chains.)
+  let previewShown = false;
+  const runPass = (update, renderFn, previewKey, canvasEl, bg, compositeFn, afterComposite) => {
+    if (update) renderFn();
+    if (previewShown) return;
+    if (gfx.debug && gfx[previewKey]) {
+      previewShown = true;
+      cx.save();
+      resetLogicalTransform();
+      cx.clearRect(0, 0, RW, RH);
+      if (bg) { cx.fillStyle = bg; cx.fillRect(0, 0, RW, RH); }
+      cx.drawImage(canvasEl, 0, 0, canvasEl.width, canvasEl.height, 0, 0, RW, RH);
+      cx.restore();
+      return;
+    }
+    resetCtx(); compositeFn();
+    if (afterComposite) afterComposite();
+  };
+  runPass(updateContactPass, renderContactShadowPass, 'contactPreview',    shadowCanvas,     '#1a1a1f', compositeContactShadows, drawShadowAnchorDebug); // [1] multiply
+  runPass(updateHeavyPasses, renderAtmospherePass,    'atmospherePreview', airCanvas,        '#0b0b10', compositeAtmosphere);       // [2] screen + source-over
+  runPass(updateHeavyPasses, renderLightWrapPass,     'lightWrapPreview',  lightCanvas,      '#090910', compositeLightWrap);        // [3] screen + lighter
+  runPass(updateHeavyPasses, renderMaterialPass,      'materialPreview',   materialCanvas,   '#08080d', compositeMaterialResponse); // [4] screen
+  runPass(updateHeavyPasses, renderReflectionPass,    'reflectionsPreview',reflectionCanvas, '#07070c', compositeReflections);      // [5] screen + lighter
+  runPass(updateHeavyPasses, renderBloomPass,         'bloomPreview',      glowCanvas,       null,      compositeBloom);            // [6] screen
+  runPass(updateHeavyPasses, renderColourGradePass,   'gradePreview',      gradeCanvas,      '#101014', compositeColourGrade);      // [7] multiply/screen/soft-light
+  runPass(updateHeavyPasses, renderDepthPolishPass,   'depthPreview',      depthCanvas,      '#101014', compositeDepthPolish);      // [8] soft-light/overlay
+  runPass(updateLensPass,    renderLensPass,          'lensPreview',       lensCanvas,       '#101014', compositeLensTreatment);    // [9] grain/chroma/halation
 
   resetCtx(); drawThemeTransitionOverlay();
   resetCtx(); drawFocusHighlight();
@@ -3446,6 +3349,8 @@ function render(ts) {
 
   endSupersampledRender(ssInfo);
   if (cityDiag.directTest) drawCityDirect();
+  _lastWorkMs = performance.now() - _workStart;
+  avgWorkMs = avgWorkMs * 0.92 + _lastWorkMs * 0.08;
   requestAnimationFrame(render);
 }
 
@@ -3495,12 +3400,14 @@ function updateUiState() {
   UI.winLean.textContent = state.leanOut ? 'STEP BACK' : 'LEAN OUT';
   UI.adaptiveToggle.classList.toggle('on', gfx.adaptiveQuality);
   UI.resChips.forEach((el) => el.classList.toggle('on', el.dataset.res === gfx.qualityMode));
+  fpsChips.forEach((el) => el.classList.toggle('on', Number(el.dataset.fps) === gfx.fpsCap));
 
   // Anime video — play only when TV is on and anime channel is active
   const shouldPlay = state.tvOn && state.tvCh === 1;
   if (shouldPlay) {
+    if (!animeVideo.src) { animeVideo.preload = 'auto'; animeVideo.src = ANIME_VIDEO_SRC; }
     animeVideo.play().catch(() => {}); // catch autoplay policy blocks silently
-  } else {
+  } else if (!animeVideo.paused) {
     animeVideo.pause();
   }
 
@@ -3684,12 +3591,28 @@ setupDebugControls({
   showLabel,
 });
 
-debugPanel = createDebugPanel(gfx, {
+// v3.1: the two debug panels (~1,400 lines) are loaded only when first opened,
+// so normal visitors never download or parse them.
+//   Ctrl+Shift+G → graphics panel      L → city panel
+let _gfxPanelLoad = null;
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'g') || _gfxPanelLoad) return;
+  e.preventDefault();
+  _gfxPanelLoad = import('./debug/panel.js').then(({ createDebugPanel }) => {
+    debugPanel = createDebugPanel(gfx, debugPanelDeps);
+    // The panel registers its own Ctrl+Shift+G toggle from now on; open it for this press.
+    gfx.debug = true;
+    const el = document.getElementById('gfx-panel');
+    if (el) el.style.display = 'flex';
+  }).catch((err) => { _gfxPanelLoad = null; console.error('[hush] debug panel failed to load', err); });
+});
+
+const debugPanelDeps = {
   getRenderWidth,
   getRenderHeight,
   getRenderScale,
   getQualityLabel,
-  getAvgFrameMs: () => avgFrameMs,
+  getAvgFrameMs: () => avgWorkMs, // v3.1: render work per frame, not frame interval
   getLayout: () => layout,
   getHotspots: () => hotspots,
   getScaleGuides: () => scaleGuides,
@@ -3699,9 +3622,22 @@ debugPanel = createDebugPanel(gfx, {
   getDebugTarget: () => debugTarget,
   setDebugTarget: (t) => { debugTarget = t; },
   getDebugRect,
+};
+
+let _cityPanelLoad = null;
+window.addEventListener('keydown', (e) => {
+  if (!(e.key === 'l' || e.key === 'L') || e.ctrlKey || e.metaKey || e.altKey || _cityPanelLoad) return;
+  const active = document.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
+  e.preventDefault();
+  _cityPanelLoad = import('./debug/city-panel.js').then(({ initCityPanel }) => {
+    initCityPanel(cityPanelDeps);
+    // The panel registers its own L toggle from now on; open it for this press.
+    document.getElementById('cfx-panel')?.classList.add('open');
+  }).catch((err) => { _cityPanelLoad = null; console.error('[hush] city panel failed to load', err); });
 });
 
-initCityPanel({
+const cityPanelDeps = {
   settings:           cityFxSettings,
   quads:              billboardQuads,
   billboards:         CITY_BILLBOARDS,
@@ -3723,7 +3659,7 @@ initCityPanel({
   moonSettings:       moonFxSettings,
   saveMoonFxSettings,
   resetMoonFxSettings,
-});
+};
 
 // ── Asset drag repositioning (debug layout mode only) ──
 {

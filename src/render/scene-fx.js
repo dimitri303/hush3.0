@@ -23,6 +23,7 @@ export const FX_LIST = [
   ['clockBlink', 'CLOCK BLINK'],
   ['weatherIndoors', 'WEATHER INDOORS'],
   ['tvLight', 'TV LIGHT ON ROOM'],
+  ['sceneNotes', 'BUILDING NOTES'],
 ];
 
 export const fxSettings = Object.fromEntries(FX_LIST.map(([k]) => [k, true]));

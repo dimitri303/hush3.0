@@ -1,7 +1,7 @@
 import './setup.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSunTimes, londonMinutes, startLiveWeather, weatherFromCode } from '../src/scene/live-env.js';
+import { getSunTimes, liveWeatherStatus, londonMinutes, startLiveWeather, weatherFromCode } from '../src/scene/live-env.js';
 
 const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
 
@@ -46,4 +46,24 @@ test('an older weather response cannot overwrite a newer one', async () => {
   lw.stop();
   assert.equal(state.weather.rain, false);
   assert.equal(state.liveWeatherCode, 0);
+});
+
+test('LIVE weather says when it last updated, and when it is out of date', () => {
+  const at = Date.parse('2026-12-18T20:45:00Z');
+  assert.equal(liveWeatherStatus({ weatherLive: false, liveWeatherAt: at }, at).text, '');
+  assert.deepEqual(liveWeatherStatus({ weatherLive: true }, at), { text: 'checking the weather', stale: false });
+  assert.deepEqual(liveWeatherStatus({ weatherLive: true, liveWeatherFailed: true }, at), { text: 'weather unavailable', stale: true });
+  assert.deepEqual(liveWeatherStatus({ weatherLive: true, liveWeatherAt: at }, at + 10 * 60e3), { text: 'updated 20:45', stale: false });
+  assert.deepEqual(liveWeatherStatus({ weatherLive: true, liveWeatherAt: at }, at + 60 * 60e3), { text: 'not updated since 20:45', stale: true });
+});
+
+test('a failed refresh is recorded, so the status can say so', async () => {
+  const state = { weatherLive: true, weather: { rain: true, snow: false, thunderstorm: false } };
+  let calls = 0;
+  const lw = startLiveWeather({ state, onStatus: () => { calls++; }, fetchImpl: async () => { throw new Error('offline'); } });
+  await new Promise((r) => setTimeout(r, 10));
+  lw.stop();
+  assert.equal(state.liveWeatherFailed, true);
+  assert.equal(state.weather.rain, true); // keeps what was showing...
+  assert.ok(calls >= 1);                  // ...but reports it
 });

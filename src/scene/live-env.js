@@ -96,7 +96,20 @@ export function weatherFromCode(code) {
   return w;
 }
 
-export function startLiveWeather({ state, onChange, fetchImpl = (...a) => fetch(...a) }) {
+// v3.1: a short status for the LIVE weather, so a failed refresh can't
+// silently leave old weather on the window. Times are London times.
+export const LIVE_STALE_MS = 40 * 60 * 1000; // 15-minute polls, so two misses and a bit
+export function liveWeatherStatus(state, now = Date.now()) {
+  if (!state.weatherLive) return { text: '', stale: false };
+  const at = state.liveWeatherAt;
+  if (!at) return { text: state.liveWeatherFailed ? 'weather unavailable' : 'checking the weather', stale: !!state.liveWeatherFailed };
+  const m = londonMinutes(new Date(at));
+  const hhmm = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')}`;
+  const stale = now - at > LIVE_STALE_MS;
+  return { text: stale ? `not updated since ${hhmm}` : `updated ${hhmm}`, stale };
+}
+
+export function startLiveWeather({ state, onChange, onStatus, fetchImpl = (...a) => fetch(...a) }) {
   let timer = null;
   // Only the newest request may change the weather: a slow, older response
   // must not overwrite a newer one, so each poll aborts the one before it.
@@ -119,11 +132,16 @@ export function startLiveWeather({ state, onChange, fetchImpl = (...a) => fetch(
       const changed = Object.keys(next).some((k) => state.weather[k] !== next[k]);
       Object.assign(state.weather, next);
       state.liveWeatherCode = code;
+      state.liveWeatherAt = Date.now();
+      state.liveWeatherFailed = false;
       if (changed) onChange?.(next);
+      onStatus?.();
     } catch (err) {
       if (err?.name === 'AbortError' || id !== seq) return; // replaced by a newer poll
-      // Offline or blocked: keep whatever weather is showing
+      // Offline or blocked: keep whatever weather is showing, and say so
       console.warn('[hush] live weather unavailable:', err.message || err);
+      state.liveWeatherFailed = true;
+      onStatus?.();
     } finally {
       if (inflight === ctrl && id === seq) inflight = null;
     }

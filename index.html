@@ -27,6 +27,10 @@
   body.hush-idle #hud{opacity:0}
   body.hush-idle, body.hush-idle #c{cursor:none !important}
   body.hush-fullscreen #hud{display:none}
+  #fsExit{position:fixed;top:16px;right:16px;z-index:50;padding:8px 12px;border:1px solid rgba(255,255,255,.12);background:rgba(8,10,16,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#b4c6dc;font:inherit;font-size:11px;letter-spacing:.16em;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .4s ease;display:none}
+  body.hush-fullscreen #fsExit{display:block}
+  body.hush-fullscreen #fsExit.show{opacity:1;pointer-events:auto}
+  #fsExit:focus-visible{outline:1px solid rgba(137,223,255,.8);outline-offset:2px}
   body.hush-fullscreen #c{box-shadow:none;border-radius:0}
   #wm{position:absolute;left:22px;bottom:16px;padding:8px 12px;border:1px solid rgba(255,255,255,.08);background:rgba(8,10,16,.42);backdrop-filter:blur(10px);font-size:12px;letter-spacing:.16em;color:#90a3bb;cursor:pointer;pointer-events:auto;user-select:none}
   #wmUi{position:absolute;left:22px;bottom:58px;width:min(92vw,440px);max-height:calc(100vh - 100px);overflow:auto;padding:14px 16px 12px;
@@ -40,6 +44,9 @@
   .mclose:hover{color:#dce6f2}
   .msec{border-top:1px solid rgba(255,255,255,.06);padding-top:10px}
   .mlbl{font-size:10px;letter-spacing:.26em;color:#7f93ab;margin-bottom:8px}
+  .wxage{font-size:9px;letter-spacing:.14em;color:#6f8299;text-transform:uppercase;align-self:center}
+  .wxage.stale{color:#d9b48a}
+  .mlbl .wxage{margin-left:8px}
   #wmUi .mchip{padding:6px 9px;font-size:10px}
   .mslider{display:grid;grid-template-columns:118px 1fr 38px;align-items:center;gap:10px;font-size:10px;letter-spacing:.16em;color:#a9b8ca;margin:4px 0}
   .mslider input{width:100%;accent-color:#89dfff}
@@ -240,7 +247,7 @@
       </div>
 
       <div class="msec">
-        <div class="mlbl">WEATHER</div>
+        <div class="mlbl">WEATHER <span class="wxage" id="weatherAgeMenu"></span></div>
         <div class="frow">
           <button type="button" class="mchip" id="weatherLiveMenu" data-action="weather-live">LIVE LONDON</button>
           <button type="button" class="mchip" data-action="weather-clear">CLEAR</button>
@@ -285,6 +292,7 @@
           <button type="button" class="mchip" data-fx="clockBlink">CLOCK BLINK</button>
           <button type="button" class="mchip" data-fx="weatherIndoors">WEATHER INDOORS</button>
           <button type="button" class="mchip" data-fx="tvLight">TV LIGHT ON ROOM</button>
+          <button type="button" class="mchip" data-fx="sceneNotes">BUILDING NOTES</button>
         </div>
       </div>
 
@@ -350,6 +358,7 @@
           <div class="chip" data-weather="snow">SNOW</div>
 <div class="chip" data-weather="thunderstorm">STORM</div>
           <div class="chip" id="weatherLive">LIVE</div>
+          <span class="wxage" id="weatherAge" aria-live="polite"></span>
         </div>
       </div>
       <div class="fcard" id="holoUi">
@@ -413,6 +422,8 @@
     </div>
   </div>
 </div>
+<!-- v3.1: in full-screen mode the HUD is hidden; a tap or mouse move shows this, so touch users can always get out -->
+<button type="button" id="fsExit" aria-label="Exit full screen" tabindex="-1">EXIT FULL SCREEN</button>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

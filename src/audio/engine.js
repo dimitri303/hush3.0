@@ -253,13 +253,23 @@ export function syncAudioToState(state) {
 }
 
 // ── Radio (v3.1) ──────────────────────────────────────
-// Live streams are cross-origin. With CORS the stream goes through musicBus,
-// so the master volume and the speaker visualiser follow it. If the station
-// refuses CORS, it falls back to a plain audio element at the same level.
-let _radioEl      = null;
+// Live streams are cross-origin. Each station is tried first on an element
+// with crossOrigin set; once that element plays it is routed through musicBus
+// (so Master and the speaker visualiser follow it). A station that refuses
+// CORS fails on that element before it ever plays, and is retried once on a
+// plain element outside Web Audio, whose volume follows Master × Music itself.
+// This is decided per station, so one good station doesn't stop the retry for
+// the next. If the plain retry fails too, a quiet "station unavailable" note.
+let _corsEl       = null; // routed into Web Audio after its first successful play
+let _plainEl      = null; // fallback for stations without CORS
+let _radioEl      = null; // whichever of the two is in use
 let _radioRouted  = false;
 let _radioGain    = null;
 let _radioPlaying = -1;   // station index currently playing, -1 = off
+let _stationOk    = false; // has the current station started playing?
+let _onRadioStatus = null;
+
+export function setRadioStatusHandler(fn) { _onRadioStatus = fn; }
 
 // Level for a radio element playing outside Web Audio (no CORS): the same
 // Master × Music × 0.8 the routed path gets, worked out from the saved volumes
@@ -268,60 +278,77 @@ export function radioElementLevel(vol = _vol) {
   return Math.max(0, Math.min(1, BUS_DEFAULT.master * vol.master * BUS_DEFAULT.music * vol.music * 0.8));
 }
 function _applyRadioElementVolume() {
-  if (_radioEl && !_radioRouted) _radioEl.volume = radioElementLevel();
+  if (_plainEl) _plainEl.volume = radioElementLevel();
+  // The CORS element is at full volume once routed (its gain lives in Web
+  // Audio); until then it plays directly, so it follows the sliders too.
+  if (_corsEl) _corsEl.volume = _radioRouted ? 1 : radioElementLevel();
+}
+
+function _silence(el) {
+  if (!el || !el.getAttribute('src')) return;
+  el.pause();
+  el.removeAttribute('src'); // stop downloading the live stream
+  el.load();
 }
 
 function _stopRadio() {
-  if (!_radioEl) return;
-  _radioEl.pause();
-  _radioEl.removeAttribute('src'); // stop downloading the live stream
-  _radioEl.load();
+  _silence(_corsEl);
+  _silence(_plainEl);
   _radioPlaying = -1;
+  _stationOk = false;
 }
 
 function _makeRadioEl(withCors) {
   const el = new Audio();
   el.preload = 'none';
   if (withCors) el.crossOrigin = 'anonymous';
-  // Route through Web Audio only once the stream has proved it allows CORS;
-  // routing a stream that then fails CORS would leave the radio silent.
   el.addEventListener('playing', () => {
-    if (!withCors || _radioRouted || !actx || el !== _radioEl) return;
+    if (el !== _radioEl) return;
+    _stationOk = true;
+    // Route through Web Audio only once the stream has proved it allows CORS;
+    // routing a stream that then fails CORS would leave the radio silent.
+    if (!withCors || _radioRouted || !actx) return;
     try {
       _radioGain = actx.createGain();
       _radioGain.gain.value = 0.8;
       actx.createMediaElementSource(el).connect(_radioGain);
       _radioGain.connect(musicBus);
-      el.volume = 1;
       _radioRouted = true;
+      _applyRadioElementVolume();
     } catch (e) {
       console.warn('[hush audio] radio routing failed, playing direct:', e.message || e);
     }
   });
   el.addEventListener('error', () => {
-    if (!el.getAttribute('src')) return;
-    if (withCors && !_radioRouted) {
-      // No CORS on this stream: retry once as a plain element
-      console.warn('[hush audio] radio CORS refused, playing without the visualiser');
-      const idx = _radioPlaying;
-      _radioEl = _makeRadioEl(false);
-      _radioPlaying = -1;
-      _startRadio(idx);
+    if (el !== _radioEl || !el.getAttribute('src')) return;
+    const idx = _radioPlaying;
+    if (withCors && !_stationOk) {
+      // This station refused CORS (or failed early): retry once without it
+      console.warn('[hush audio] radio CORS refused, retrying without the visualiser');
+      _startRadio(idx, true);
     } else {
       console.warn('[hush audio] radio stream error');
+      _stopRadio();
+      _radioPlaying = idx; // don't hammer the station again until it changes
+      _onRadioStatus?.('unavailable', radioStations[idx]);
     }
   });
   return el;
 }
 
-function _startRadio(idx) {
+function _startRadio(idx, plain = false) {
   const station = radioStations[idx];
   if (!station) return;
-  if (!_radioEl) _radioEl = _makeRadioEl(true);
+  _stopRadio();
+  if (plain) { if (!_plainEl) _plainEl = _makeRadioEl(false); _radioEl = _plainEl; }
+  else       { if (!_corsEl)  _corsEl  = _makeRadioEl(true);  _radioEl = _corsEl; }
   _applyRadioElementVolume();
   _radioEl.src = station.url;
   _radioPlaying = idx;
-  _radioEl.play().catch((e) => console.warn('[hush audio] radio play:', e.message || e));
+  _radioEl.play().catch((e) => {
+    // A refused CORS load also rejects play(); the 'error' handler does the retry
+    if (e?.name !== 'NotSupportedError' && e?.name !== 'AbortError') console.warn('[hush audio] radio play:', e.message || e);
+  });
 }
 
 function _syncRadio(state) {

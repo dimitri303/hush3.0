@@ -67,6 +67,30 @@ export function createAmbient({ state, showLabel, prefersReducedMotion }) {
       });
     } else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   }
+  // v3.1: with the HUD hidden, a tap (or mouse move) briefly shows an Exit
+  // control outside the HUD. Without it, a touch device on a browser with no
+  // full-screen API (iPhone) had no way back except an F key it doesn't have.
+  const fsExit = document.getElementById('fsExit');
+  let fsExitTimer = null;
+  function revealExit() {
+    if (!fsExit || !body.classList.contains('hush-fullscreen')) return;
+    fsExit.classList.add('show');
+    fsExit.tabIndex = 0;
+    clearTimeout(fsExitTimer);
+    fsExitTimer = setTimeout(() => {
+      if (fsExit.matches(':hover') || document.activeElement === fsExit) return revealExit();
+      fsExit.classList.remove('show');
+      fsExit.tabIndex = -1;
+    }, 3500);
+  }
+  ['pointerdown', 'pointermove', 'touchstart'].forEach((ev) =>
+    window.addEventListener(ev, (e) => { if (e.target !== fsExit) revealExit(); }, { passive: true }));
+  fsExit?.addEventListener('click', () => {
+    if (body.classList.contains('hush-fullscreen')) toggleFullscreen();
+    fsExit.classList.remove('show');
+    fsExit.tabIndex = -1;
+  });
+
   // Leaving browser full screen with Esc also brings the chrome back
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement && body.classList.contains('hush-fullscreen')) setChrome(false);

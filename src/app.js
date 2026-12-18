@@ -63,6 +63,8 @@ let cx = canvas.getContext('2d');
 // Hidden video element for anime channel
 const animeVideo = document.createElement('video');
 const ANIME_VIDEO_SRC = 'assets/anime-video.mp4'; // v3.1: src set on first play
+const ANIME_START_DELAY_MS = 4000; // v3.1: let the room load first
+let _animeStartTimer = null;
 
 // ── GFX / BLOOM SETTINGS ──────────────────────────────
 const gfx = {
@@ -1200,8 +1202,19 @@ function updateUiState() {
   // Anime video — play only when TV is on and anime channel is active
   const shouldPlay = state.tvOn && state.tvCh === 1;
   if (shouldPlay) {
-    if (!animeVideo.src) { animeVideo.preload = 'auto'; animeVideo.src = ANIME_VIDEO_SRC; }
-    animeVideo.play().catch(() => {}); // catch autoplay policy blocks silently
+    // v3.1: anime is the default channel, so its ~4MB video would compete with
+    // the room's own images on a cold start. Hold it back for the first few
+    // seconds; the TV shows its idle picture until then.
+    if (!animeVideo.src) {
+      const wait = ANIME_START_DELAY_MS - performance.now();
+      if (wait > 0) {
+        if (!_animeStartTimer) _animeStartTimer = setTimeout(() => { _animeStartTimer = null; updateUiState(); }, wait);
+      } else {
+        animeVideo.preload = 'auto';
+        animeVideo.src = ANIME_VIDEO_SRC;
+      }
+    }
+    if (animeVideo.src) animeVideo.play().catch(() => {}); // catch autoplay policy blocks silently
   } else if (!animeVideo.paused) {
     animeVideo.pause();
   }

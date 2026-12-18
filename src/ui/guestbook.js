@@ -38,10 +38,22 @@ function generateId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
+// v3.1: storage may be blocked (private modes, strict settings) or hold data
+// from an older version in another shape. Only well-formed entries are used,
+// and saves report whether they actually worked.
+function isEntry(e) {
+  return e && typeof e === 'object'
+    && typeof e.name === 'string' && typeof e.message === 'string'
+    && typeof e.createdAt === 'string' && !Number.isNaN(Date.parse(e.createdAt))
+    && (e.city == null || typeof e.city === 'string')
+    && (e.country == null || typeof e.country === 'string');
+}
+
 export function loadEntries() {
   try {
     const raw = localStorage.getItem(ENTRIES_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isEntry) : [];
   } catch {
     return [];
   }
@@ -50,7 +62,10 @@ export function loadEntries() {
 export function saveEntries(entries) {
   try {
     localStorage.setItem(ENTRIES_KEY, JSON.stringify(entries.slice(0, MAX_ENTRIES)));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function seedGuestbookEntriesIfEmpty() {
@@ -67,9 +82,11 @@ export function seedGuestbookEntriesIfEmpty() {
 }
 
 export function canSignToday() {
-  const last = localStorage.getItem(LAST_SIGNED_KEY);
-  if (!last) return true;
-  return (Date.now() - new Date(last).getTime()) > 86400000;
+  let last = null;
+  try { last = localStorage.getItem(LAST_SIGNED_KEY); } catch { return true; }
+  const t = last ? Date.parse(last) : NaN;
+  if (Number.isNaN(t)) return true;
+  return (Date.now() - t) > 86400000;
 }
 
 export function sanitiseGuestbookValue(value, maxLen) {
@@ -85,10 +102,11 @@ export function sanitiseGuestbookValue(value, maxLen) {
 export function saveEntry(entry) {
   const entries = loadEntries();
   entries.unshift(entry);
-  saveEntries(entries);
+  if (!saveEntries(entries)) return false;
   try {
     localStorage.setItem(LAST_SIGNED_KEY, new Date().toISOString());
   } catch {}
+  return true;
 }
 
 function formatDate(isoString) {
@@ -205,7 +223,12 @@ function handleSubmit(e) {
   const name    = sanitiseGuestbookValue(getEl('gbName')?.value    || '', 24) || 'anonymous guest';
   const city    = sanitiseGuestbookValue(getEl('gbCity')?.value    || '', 40);
   const country = sanitiseGuestbookValue(getEl('gbCountry')?.value || '', 40);
-  saveEntry({ id: generateId(), name, city, country, message: selectedMsg, createdAt: new Date().toISOString(), isSeed: false });
+  const saved = saveEntry({ id: generateId(), name, city, country, message: selectedMsg, createdAt: new Date().toISOString(), isSeed: false });
+  if (!saved) {
+    statusEl.textContent = 'this browser is not letting the book be saved, so your note could not be kept';
+    statusEl.className = 'gb-status gb-status-error';
+    return;
+  }
   statusEl.textContent = 'your note has been added to the book';
   statusEl.className = 'gb-status gb-status-ok';
   setTimeout(() => switchTab('read'), 1200);

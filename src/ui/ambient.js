@@ -54,9 +54,18 @@ export function createAmbient({ state, showLabel, prefersReducedMotion }) {
   function toggleFullscreen() {
     const on = !body.classList.contains('hush-fullscreen');
     setChrome(on);
-    if (on) document.documentElement.requestFullscreen?.().catch(() => {});
-    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     showLabel?.(on ? '[ FULL SCREEN · F TO EXIT ]' : '[ FULL SCREEN OFF ]', '#b4f2ff', 1.6);
+    if (on) {
+      // v3.1: if the browser refuses full screen, bring the controls back rather
+      // than leave a hidden UI in a normal window. (Browsers with no full-screen
+      // API at all, such as iPhone Safari, keep the hide-the-UI mode.)
+      const req = document.documentElement.requestFullscreen?.();
+      req?.catch?.(() => {
+        if (document.fullscreenElement) return;
+        setChrome(false);
+        showLabel?.('[ FULL SCREEN BLOCKED BY THE BROWSER ]', '#ffd9a8', 1.8);
+      });
+    } else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   }
   // Leaving browser full screen with Esc also brings the chrome back
   document.addEventListener('fullscreenchange', () => {

@@ -19,7 +19,7 @@ vinylEl.preload = 'auto';
 
 const lightRainEl = new Audio('assets/ambience/light-rain.mp3');
 lightRainEl.loop    = true;
-lightRainEl.preload = 'auto';
+lightRainEl.preload = 'metadata'; // v3.1: stream on demand rather than buffering 12 minutes up front
 
 // ── Node refs ─────────────────────────────────────────
 let actx = null;

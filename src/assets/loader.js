@@ -1,24 +1,24 @@
 export const ASSET_DIR = 'assets/';
 
 export const ASSETS = {
-  books: 'books.png',
-  chair: 'chair.png',
-  clockAsset: 'clock.png',
-  plant: 'plant.png',
-  cubeBase: 'cubeBase.png',
-  headphones: 'headphones.png',
-  hifiRack: 'hifi-rack.png',
-  lamp: 'lamp.png',
-  mug: 'mug.png',
-  recordPlayer: 'record-player.png',
-  speaker: 'speaker.png',
-  guestbook: 'guestbook.png',
-  remote: 'remote.png',
-  moon: 'moon.png',
-  cityNight: 'city-night.png',
-  roomBackplate: 'room-backplate.png',
-  table: 'table.png',
-  tv: 'tv.png'
+  // v3.1: props are resized WebP (aspect ratio kept, so layout is unchanged).
+  // headphones.png and remote.png are disabled in the scene, so they are not loaded.
+  books: 'books.webp',
+  chair: 'chair.webp',
+  clockAsset: 'clock.webp',
+  plant: 'plant.webp',
+  cubeBase: 'cubeBase.webp',
+  hifiRack: 'hifi-rack.webp',
+  lamp: 'lamp.webp',
+  mug: 'mug.webp',
+  recordPlayer: 'record-player.webp',
+  speaker: 'speaker.webp',
+  guestbook: 'guestbook.webp',
+  moon: 'moon.webp',
+  cityNight: 'city-night.webp',
+  roomBackplate: 'room-backplate.webp',
+  table: 'table.webp',
+  tv: 'tv.webp'
 };
 
 export const images = {};
@@ -37,13 +37,16 @@ export function loadAssets(ui) {
       }
     };
     img.onerror = () => {
+      // A missing asset is skipped quietly: every draw call already checks
+      // naturalWidth, so the room still renders without it.
       console.error(`[hush loader] failed to load: ${ASSET_DIR}${file}`);
       loadedAssets += 1;
-      ui.loaderTxt.textContent = `MISSING ${file}`;
+      ui.loaderTxt.textContent = `LOADING ASSETS… ${loadedAssets}/${assetEntries.length}`;
       if (loadedAssets === assetEntries.length) {
-        setTimeout(() => ui.init.classList.add('hide'), 900);
+        setTimeout(() => ui.init.classList.add('hide'), 500);
       }
     };
+    img.decoding = 'async';
     img.src = ASSET_DIR + file;
     images[key] = img;
   });

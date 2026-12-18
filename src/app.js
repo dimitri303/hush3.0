@@ -5,6 +5,7 @@ import { images, loadAssets } from './assets/loader.js';
 import { createLayout, hotspots, tracks } from './scene/config.js';
 import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
 import { createAmbient } from './ui/ambient.js';
+import { restoreSettings, saveSettings } from './core/settings.js';
 import { clamp, lerp, ease, rr, gaussian, mixColor } from './core/math.js';
 import { setupDebugControls } from './debug/controls.js';
 import { createBloomPass } from './render/passes/bloom.js';
@@ -17,7 +18,11 @@ import { createReflectionPass } from './render/passes/reflection.js';
 import { createContactShadowPass } from './render/passes/contact-shadows.js';
 import { createDepthPolishPass } from './render/passes/depth-polish.js';
 import { setupUiControls } from './ui/controls.js';
-import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser, getRadioStationName } from './audio/engine.js';
+import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser, getRadioStationName, triggerThunder } from './audio/engine.js';
+
+// v3.1: honour the OS 'Reduce motion' setting (no drift, gentler lightning)
+const reduceMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const prefersReducedMotion = () => !!reduceMotionQuery?.matches;
 import {
   initCityFx, getCityFxNightFactor,
   drawAnimatedCityBillboards, drawCityWindowLights, drawCityFxDebugOverlay,
@@ -381,6 +386,7 @@ initCityFx(timeProfile);
 let SCALE = 1;
 let focusUiTimer = null;
 const state = createState();
+restoreSettings(state); // v3.1: theme, lamp, TV, time mode, window, music source
 
 // ── CITY DATA ─────────────────────────────────────────
 const CITY_W = RW; // static city — fills window exactly
@@ -809,14 +815,18 @@ function updateClock(dt) {
   const liveSun = state.timeMode === 'auto' && !state.timeCycle;
   const hour = liveSun ? sceneHourFor(state.currentMinutes) : state.currentMinutes / 60;
   const day = gaussian(hour, 13, 4.4);
-  const sunset = gaussian(hour, 18.4, 1.35) * 1.5;
+  // Dawn: a softer, shorter warm glow at sunrise (scene hour 7.6), using the
+  // sunset palette so the room's warm styling carries over to the morning.
+  const dawn = gaussian(hour, 7.6, 0.8) * 0.7;
+  const sunset = gaussian(hour, 18.4, 1.35) * 1.5 + dawn;
   const night = Math.max(gaussian(hour, 23.4, 4.0), gaussian(hour, 3.0, 3.2));
   const total = Math.max(0.001, day + sunset + night);
   state.timeBlend.day = day / total;
   state.timeBlend.sunset = sunset / total;
   state.timeBlend.night = night / total;
 
-  const mode = state.timeCycle ? 'CYCLE' : dominantTimeMode().toUpperCase();
+  const dom = dominantTimeMode();
+  const mode = state.timeCycle ? 'CYCLE' : (dom === 'sunset' && hour < 12 ? 'DAWN' : dom.toUpperCase());
   if (mode !== lastTimeModeLabel) {
     lastTimeModeLabel = mode;
     UI.timeTxt.textContent = mode;
@@ -2478,7 +2488,7 @@ function drawTV() {
 
   // 3. Screen glow spill onto room
   if (state.tvOn) {
-    const col = state.tvCh === 0 ? '100,140,255' : '160,100,255';
+    const col = state.tvCh === 0 ? '100,140,255' : state.tvCh === 2 ? '255,170,100' : '160,100,255';
     const g = cx.createRadialGradient(s.x + s.w * 0.5, s.y + s.h * 0.5, 4, s.x + s.w * 0.5, s.y + s.h * 2, 100);
     g.addColorStop(0, `rgba(${col},.10)`);
     g.addColorStop(1, 'transparent');
@@ -2537,6 +2547,8 @@ function drawTvScreenContent(x, y, w, h) {
     }
     cx.stroke(); cx.restore();
 
+  } else if (state.tvCh === 2) {
+    drawNightDriveChannel(x, y, w, h, t);
   } else {
     // ── ANIME — real video ───────────────────────────────
     if (animeVideo.readyState >= 2) {
@@ -2555,6 +2567,98 @@ function drawTvScreenContent(x, y, w, h) {
   cx.save(); cx.globalAlpha = 0.13;
   cx.fillStyle = '#000';
   for (let i = 0; i < h; i += 2) cx.fillRect(x, y + i, w, 1);
+  cx.restore();
+}
+
+// ── NIGHT DRIVE — generated TV channel (v3.1) ──────────
+// A slow drive along an empty motorway at night: sodium lights sliding past,
+// lane markings, a far skyline. Drawn procedurally, so it costs no download.
+function drawNightDriveChannel(x, y, w, h, t) {
+  const hz = y + h * 0.46;            // horizon
+  const vx = x + w * 0.5 + Math.sin(t * 0.13) * w * 0.04; // vanishing point sways gently
+  cx.save();
+  cx.beginPath(); cx.rect(x, y, w, h); cx.clip();
+
+  // Sky
+  const sky = cx.createLinearGradient(0, y, 0, hz);
+  sky.addColorStop(0, '#05060f');
+  sky.addColorStop(1, '#1c1430');
+  cx.fillStyle = sky; cx.fillRect(x, y, w, hz - y);
+
+  // Far skyline with a few lit windows
+  cx.fillStyle = '#0b0a16';
+  for (let i = 0; i < 14; i++) {
+    const bx = x + (i / 14) * w;
+    const bh = h * (0.05 + ((i * 37) % 11) / 11 * 0.12);
+    cx.fillRect(bx, hz - bh, w / 14 + 1, bh);
+  }
+  cx.fillStyle = 'rgba(255,200,120,0.55)';
+  for (let i = 0; i < 18; i++) {
+    const lx = x + ((i * 53) % 97) / 97 * w;
+    const ly = hz - h * (0.02 + ((i * 29) % 13) / 13 * 0.1);
+    if (Math.sin(t * 0.3 + i) > -0.6) cx.fillRect(lx, ly, 1, 1);
+  }
+
+  // Road
+  const road = cx.createLinearGradient(0, hz, 0, y + h);
+  road.addColorStop(0, '#120f1c');
+  road.addColorStop(1, '#07060c');
+  cx.fillStyle = road;
+  cx.beginPath();
+  cx.moveTo(vx - w * 0.02, hz); cx.lineTo(vx + w * 0.02, hz);
+  cx.lineTo(x + w * 1.1, y + h); cx.lineTo(x - w * 0.1, y + h);
+  cx.closePath(); cx.fill();
+  // Verges
+  cx.fillStyle = '#06050a';
+  cx.beginPath(); cx.moveTo(vx - w * 0.02, hz); cx.lineTo(x - w * 0.1, y + h); cx.lineTo(x, y + h); cx.lineTo(x, hz); cx.fill();
+  cx.beginPath(); cx.moveTo(vx + w * 0.02, hz); cx.lineTo(x + w * 1.1, y + h); cx.lineTo(x + w, y + h); cx.lineTo(x + w, hz); cx.fill();
+
+  // Perspective helper: depth d in 0..1 (0 = horizon, 1 = bottom of screen)
+  const py = (d) => hz + (y + h - hz) * d * d;
+  const speed = 0.35;
+
+  // Lane dashes
+  cx.fillStyle = 'rgba(230,225,210,0.55)';
+  for (let i = 0; i < 6; i++) {
+    const d = ((t * speed + i / 6) % 1);
+    const yy = py(d), len = Math.max(0.5, (py(Math.min(1, d + 0.05)) - yy));
+    const lw = 0.4 + d * 2.2;
+    cx.fillRect(vx + (x + w * 0.5 - vx) * d - lw / 2, yy, lw, len);
+  }
+
+  // Sodium street lights sliding past on both sides
+  for (let i = 0; i < 5; i++) {
+    const d = ((t * speed * 0.8 + i / 5) % 1);
+    const yy = py(d) - h * 0.32 * d;
+    for (const side of [-1, 1]) {
+      const sx = vx + side * w * 0.62 * d;
+      const r = 1 + d * 7;
+      const g = cx.createRadialGradient(sx, yy, 0, sx, yy, r * 3);
+      g.addColorStop(0, `rgba(255,190,110,${0.85 * d + 0.15})`);
+      g.addColorStop(1, 'rgba(255,150,60,0)');
+      cx.fillStyle = g;
+      cx.fillRect(sx - r * 3, yy - r * 3, r * 6, r * 6);
+    }
+  }
+
+  // Tail lights far ahead
+  const tl = 0.5 + Math.sin(t * 0.21) * 0.2;
+  cx.fillStyle = 'rgba(255,40,60,0.85)';
+  cx.fillRect(vx - 2.2 - tl, py(0.12), 1.2, 0.8);
+  cx.fillRect(vx + 1 + tl, py(0.12), 1.2, 0.8);
+
+  // Rain on the windscreen when it rains outside
+  if (state.weather.rain || state.weather.thunderstorm) {
+    cx.strokeStyle = 'rgba(200,210,255,0.18)';
+    cx.lineWidth = 0.6;
+    cx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const rx = x + ((i * 61 + Math.floor(t * 9) * 17) % 100) / 100 * w;
+      const ry = y + ((i * 37 + t * 140) % h);
+      cx.moveTo(rx, ry); cx.lineTo(rx - 1, ry + 4);
+    }
+    cx.stroke();
+  }
   cx.restore();
 }
 
@@ -2722,7 +2826,8 @@ function updateParticles(dt) {
   if (state.weather.thunderstorm) {
     state.lightningNext -= dt;
     if (state.lightningNext <= 0) {
-      state.lightningFlash = 1;
+      state.lightningFlash = prefersReducedMotion() ? 0.25 : 1;
+      triggerThunder(0.6 + Math.random() * 0.4, state.winOpen);
       state.lightningNext = 4 + Math.random() * 18;
     }
   }
@@ -3394,6 +3499,7 @@ function updateUiState() {
   document.querySelectorAll('[data-tvch]').forEach(el => el.classList.toggle('on', +el.dataset.tvch === state.tvCh));
   document.querySelectorAll('[data-weather]').forEach(el => el.classList.toggle('on', !!state.weather[el.dataset.weather]));
   document.getElementById('weatherLive')?.classList.toggle('on', !!state.weatherLive);
+  saveSettings(state);
   document.querySelectorAll('[data-theme]').forEach(el => el.classList.toggle('on', el.dataset.theme === state.theme));
   const themeOverlayEl = document.getElementById('themeOverlay');
   if (themeOverlayEl) themeOverlayEl.classList.toggle('active', state.theme === 'cool-world');
@@ -3585,7 +3691,7 @@ document.getElementById('weatherLive')?.addEventListener('click', () => {
 });
 
 // v3.1: idle fade, slow drift camera and full-screen mode (F)
-const ambient = createAmbient({ state, showLabel });
+const ambient = createAmbient({ state, showLabel, prefersReducedMotion });
 
 state.toggleAdaptiveQuality = () => {
   gfx.adaptiveQuality = !gfx.adaptiveQuality;

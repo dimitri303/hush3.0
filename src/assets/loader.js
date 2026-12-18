@@ -2,7 +2,7 @@ export const ASSET_DIR = 'assets/';
 
 export const ASSETS = {
   // v3.1: props are resized WebP (aspect ratio kept, so layout is unchanged).
-  // headphones.png and remote.png are disabled in the scene, so they are not loaded.
+  // The headphones and remote props are disabled in the scene; their images were removed in 3.1 (restore from git history to re-enable).
   books: 'books.webp',
   chair: 'chair.webp',
   clockAsset: 'clock.webp',

@@ -200,6 +200,9 @@ export function syncAudioToState(state) {
   // ── Radio ──
   _syncRadio(state);
 
+  // ── Wind (snow / storm) ──
+  _syncWind(state);
+
   // ── Light rain ──
   const wantRain   = !!(state.weather.rain || state.weather.thunderstorm);
   const winOpen    = !!state.winOpen;
@@ -297,6 +300,87 @@ function _syncRadio(state) {
 export function getRadioStationName(state) {
   const n = radioStations.length;
   return radioStations[((state.radioStation || 0) % n + n) % n]?.name || '';
+}
+
+// ── Generated weather sound (v3.1): thunder and wind, no audio files ──────────
+let _noiseBuf = null;
+let _windSrc = null, _windFilter = null, _windGain = null;
+
+function _noise() {
+  if (_noiseBuf) return _noiseBuf;
+  const len = actx.sampleRate * 4;
+  _noiseBuf = actx.createBuffer(2, len, actx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = _noiseBuf.getChannelData(ch);
+    // Brown-ish noise: warmer and less hissy than white
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      d[i] = last * 3.5;
+    }
+  }
+  return _noiseBuf;
+}
+
+// A distant roll of thunder, arriving a moment after the flash.
+// intensity 0..1; muffled further when the window is closed.
+export function triggerThunder(intensity = 1, windowOpen = false) {
+  if (!actx || actx.state !== 'running') return;
+  const now = actx.currentTime;
+  const delay = 0.4 + Math.random() * 1.8;          // light travels faster than sound
+  const dur = 2.5 + Math.random() * 2.5;
+  const src = actx.createBufferSource();
+  src.buffer = _noise();
+  src.playbackRate.value = 0.55 + Math.random() * 0.25;
+  const lp = actx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 0.8;
+  const top = windowOpen ? 520 : 260;
+  lp.frequency.setValueAtTime(top, now + delay);
+  lp.frequency.exponentialRampToValueAtTime(90, now + delay + dur);
+  const g = actx.createGain();
+  const peak = (windowOpen ? 0.9 : 0.55) * intensity;
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.setValueAtTime(0.0001, now + delay);
+  g.gain.exponentialRampToValueAtTime(peak, now + delay + 0.12 + Math.random() * 0.25);
+  g.gain.exponentialRampToValueAtTime(peak * 0.35, now + delay + dur * 0.35);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+  src.connect(lp); lp.connect(g); g.connect(weatherBus);
+  src.start(now, Math.random() * 2);
+  src.stop(now + delay + dur + 0.1);
+}
+
+// Soft wind bed for snow and storms, with slow gusts.
+function _syncWind(state) {
+  if (!actx) return;
+  const target = state.weather.thunderstorm ? 0.10 : state.weather.snow ? 0.07 : 0;
+  if (!_windSrc && target > 0) {
+    _windSrc = actx.createBufferSource();
+    _windSrc.buffer = _noise();
+    _windSrc.loop = true;
+    _windFilter = actx.createBiquadFilter();
+    _windFilter.type = 'bandpass';
+    _windFilter.frequency.value = 420;
+    _windFilter.Q.value = 0.6;
+    _windGain = actx.createGain();
+    _windGain.gain.value = 0;
+    // Gusts: a very slow oscillator nudging the filter
+    const lfo = actx.createOscillator();
+    lfo.frequency.value = 0.07;
+    const lfoDepth = actx.createGain();
+    lfoDepth.gain.value = 160;
+    lfo.connect(lfoDepth); lfoDepth.connect(_windFilter.frequency);
+    lfo.start();
+    _windSrc.connect(_windFilter); _windFilter.connect(_windGain); _windGain.connect(weatherBus);
+    _windSrc.start();
+  }
+  if (_windGain) {
+    const now = actx.currentTime;
+    const level = target * (state.winOpen ? 1.6 : 1);
+    _windGain.gain.cancelScheduledValues(now);
+    _windGain.gain.setValueAtTime(_windGain.gain.value, now);
+    _windGain.gain.linearRampToValueAtTime(level, now + 2.5);
+  }
 }
 
 // ── Debug panel access ────────────────────────────────

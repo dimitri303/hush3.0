@@ -34,6 +34,7 @@ export function setupUiControls(deps) {
 
     if (hit.id === 'lamp') {
       state.lampOn = !state.lampOn;
+      updateUiState(); // also saves settings
       showLabel(state.lampOn ? '[ LAMP ON ]' : '[ LAMP OFF ]', '#ffe2bb');
       return;
     }
@@ -53,9 +54,9 @@ export function setupUiControls(deps) {
 
     if (state.focus === hit.id) {
       if (hit.id === 'tv') {
-        state.tvCh = (state.tvCh + 1) % 2;
+        state.tvCh = (state.tvCh + 1) % 3;
         updateUiState();
-        showLabel(state.tvCh === 0 ? '[ AMBIENT ]' : '[ ANIME ]', '#b4f2ff');
+        showLabel(['[ AMBIENT ]', '[ ANIME ]', '[ NIGHT DRIVE ]'][state.tvCh], '#b4f2ff');
         return;
       }
       if (hit.id === 'hifi') {
@@ -102,6 +103,7 @@ export function setupUiControls(deps) {
         state.timeMode = mode;
         state.timeCycle = false;
       }
+      updateUiState(); // also saves settings
       showLabel(`[ ${mode.toUpperCase()} ]`, '#b4f2ff');
     });
   });

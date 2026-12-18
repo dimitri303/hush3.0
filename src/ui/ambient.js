@@ -11,7 +11,7 @@ const DRIFT_EASE_S = 4;      // seconds to ease the drift in or out
 const DRIFT_SCALE  = 0.035;  // max extra zoom while drifting
 const DRIFT_PAN    = 0.7;    // max pan, % of the view
 
-export function createAmbient({ state, showLabel }) {
+export function createAmbient({ state, showLabel, prefersReducedMotion }) {
   const wrap = document.getElementById('wrap');
   const body = document.body;
   let lastInput = performance.now();
@@ -26,10 +26,30 @@ export function createAmbient({ state, showLabel }) {
   ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
     window.addEventListener(ev, wake, { passive: true }));
 
+  // ── Screen wake lock (full-screen mode only) ───────────
+  // Keeps the monitor from sleeping while Hush is the thing on screen.
+  let wakeLock = null;
+  async function holdWakeLock(on) {
+    try {
+      if (on && !wakeLock && navigator.wakeLock && !document.hidden) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } else if (!on && wakeLock) {
+        await wakeLock.release();
+        wakeLock = null;
+      }
+    } catch { wakeLock = null; /* not supported or refused: no harm */ }
+  }
+  // The browser drops the lock when the tab is hidden; take it back on return
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && body.classList.contains('hush-fullscreen')) holdWakeLock(true);
+  });
+
   // ── Full-screen mode ───────────────────────────────────
   function setChrome(hidden) {
     body.classList.toggle('hush-fullscreen', hidden);
     document.getElementById('fullscreenToggle')?.classList.toggle('on', hidden);
+    holdWakeLock(hidden);
   }
   function toggleFullscreen() {
     const on = !body.classList.contains('hush-fullscreen');
@@ -57,7 +77,8 @@ export function createAmbient({ state, showLabel }) {
       idle = true;
       body.classList.add('hush-idle');
     }
-    const target = idle && !state.focus ? 1 : 0;
+    // No drift when the OS asks for reduced motion (the HUD still fades)
+    const target = idle && !state.focus && !prefersReducedMotion?.() ? 1 : 0;
     drift += Math.sign(target - drift) * Math.min(Math.abs(target - drift), dt / DRIFT_EASE_S);
     const a = drift * drift * (3 - 2 * drift); // smoothstep
 

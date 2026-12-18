@@ -7,6 +7,7 @@ import { tracks } from '../scene/config.js';
 import { clamp, rr } from '../core/math.js';
 import { getRadioStationName } from '../audio/engine.js';
 import { RH, RW } from '../core/constants.js';
+import { fxSettings } from './scene-fx.js';
 
 let THEMES, animeVideo, getRenderScale, layout, state, timeProfile;
 export function init(deps) {
@@ -82,6 +83,25 @@ function drawImageFit(key, x, y, w, h, opts = {}) {
 
 export function drawPlant() {
   const { plant } = layout;
+  // v3.1: with the window open, the leaves lean gently in the breeze (a shear
+  // pinned at the pot, so the pot itself stays put)
+  const breeze = fxSettings.windowBreeze ? (state.winAnim || 0) : 0;
+  if (breeze > 0.01) {
+    const t = state.t;
+    const gust = 0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.61);
+    const shear = breeze * (0.02 + 0.03 * gust) * Math.sin(t * 1.4 + Math.sin(t * 0.7));
+    const baseY = plant.y + plant.h * 0.62; // top of the pot
+    cx.save();
+    cx.beginPath(); cx.rect(plant.x - 40, plant.y - 40, plant.w + 80, baseY - plant.y + 40); cx.clip();
+    cx.transform(1, 0, shear, 1, -shear * baseY, 0);
+    drawImageFit('plant', plant.x, plant.y, plant.w, plant.h, { shadow: { color: 'rgba(0,0,0,0.45)', blur: 18, x: 3, y: 8 } });
+    cx.restore();
+    cx.save();
+    cx.beginPath(); cx.rect(plant.x - 40, baseY, plant.w + 80, plant.h + 40); cx.clip();
+    drawImageFit('plant', plant.x, plant.y, plant.w, plant.h, { shadow: { color: 'rgba(0,0,0,0.45)', blur: 18, x: 3, y: 8 } });
+    cx.restore();
+    return;
+  }
   drawImageFit('plant', plant.x, plant.y, plant.w, plant.h, {
     shadow: { color: 'rgba(0,0,0,0.45)', blur: 18, x: 3, y: 8 }
   });
@@ -102,15 +122,28 @@ export function drawClockAsset() {
   const tx = s.x + s.w / 2;
   const ty = s.y + s.h / 2;
 
-  const sp = getClockTextSprite(timeStr, fontSize, s.w);
-  cx.drawImage(sp.canvas, tx - sp.cw / 2, ty - sp.ch / 2, sp.cw, sp.ch);
+  if (!fxSettings.clockBlink) {
+    const sp = getClockTextSprite(timeStr, fontSize, s.w);
+    cx.drawImage(sp.canvas, tx - sp.cw / 2, ty - sp.ch / 2, sp.cw, sp.ch);
+    return;
+  }
+  // v3.1: the colon breathes once a second (digits and colon are two cached sprites)
+  const digits = getClockTextSprite(timeStr.replace(':', ' '), fontSize, s.w, 'digits');
+  cx.drawImage(digits.canvas, tx - digits.cw / 2, ty - digits.ch / 2, digits.cw, digits.ch);
+  const colon = getClockTextSprite('  :  ', fontSize, s.w, 'colon');
+  const phase = (Date.now() % 1000) / 1000;
+  const prevA = cx.globalAlpha;
+  cx.globalAlpha = prevA * (0.25 + 0.75 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2)));
+  cx.drawImage(colon.canvas, tx - colon.cw / 2, ty - colon.ch / 2, colon.cw, colon.ch);
+  cx.globalAlpha = prevA;
 }
 
 // v3.1: the clock text only changes once a minute, so its two glow passes are
 // rendered into a sprite and reused until the time or render scale changes.
-let _clockSprite = null;
-function getClockTextSprite(timeStr, fontSize, screenW) {
+const _clockSprites = {};
+function getClockTextSprite(timeStr, fontSize, screenW, slot = 'main') {
   const sc = getRenderScale();
+  let _clockSprite = _clockSprites[slot];
   if (_clockSprite && _clockSprite.key === `${timeStr}|${fontSize}|${sc}`) return _clockSprite;
   const pad = 24; // logical px around the text for the 16px glow
   const cw = screenW * 2 + pad * 2, ch = fontSize + pad * 2;
@@ -135,16 +168,18 @@ function getClockTextSprite(timeStr, fontSize, screenW) {
   g.fillStyle = '#d8f8ff';
   g.fillText(timeStr, tx, ty);
   _clockSprite = { key: `${timeStr}|${fontSize}|${sc}`, canvas: c, cw, ch };
+  _clockSprites[slot] = _clockSprite;
   return _clockSprite;
 }
 
 export function drawLamp() {
   drawImageFit('lamp', layout.lamp.x, layout.lamp.y, layout.lamp.w, layout.lamp.h, { shadow: { blur: 18, y: 8, color: 'rgba(0,0,0,.35)' } });
-  if (!state.lampOn) return;
+  const level = state.lampGlow ?? (state.lampOn ? 1 : 0); // v3.1: warm-up / cool-down
+  if (level < 0.01) return;
 
   const p  = 0.92 + Math.sin(state.t * 11.5) * 0.035;
   const tp = timeProfile();
-  const intensity = clamp(tp.night * 0.9 + tp.sunset * 0.55 + tp.day * 0.18, 0.15, 1.0);
+  const intensity = clamp(tp.night * 0.9 + tp.sunset * 0.55 + tp.day * 0.18, 0.15, 1.0) * level;
 
   // Mouth = shade opening. Target = where the centreline of the beam points.
   const mx = layout.lampMouth.x;
@@ -282,6 +317,7 @@ export function drawTV() {
   rr(cx, s.x, s.y, s.w, s.h, 4);
   cx.clip();
   drawTvScreenContent(s.x, s.y, s.w, s.h);
+  drawCrtSwitch(s.x, s.y, s.w, s.h);
   cx.restore();
 
   // 3. Screen glow spill onto room
@@ -293,6 +329,86 @@ export function drawTV() {
     cx.fillStyle = g;
     cx.fillRect(s.x - 60, s.y - 20, s.w + 120, s.h + 120);
   }
+}
+
+// v3.1: a CRT doesn't cut instantly. Power on opens from a bright line,
+// a channel change crackles with static, power off collapses to a dot.
+const CRT_SLOW = 1; // raise to slow the switch animations down for testing
+let _tvPrevOn = null, _tvPrevCh = null, _tvEvent = null, _tvEventT = 0, _noise = null;
+function crtNoiseFrames() {
+  if (_noise) return _noise;
+  _noise = [0, 1, 2, 3].map(() => {
+    const c = document.createElement('canvas'); c.width = 96; c.height = 72;
+    const g = c.getContext('2d'), d = g.createImageData(96, 72);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const v = Math.random() * 255 | 0;
+      d.data[i] = v; d.data[i + 1] = v; d.data[i + 2] = Math.min(255, v + 12); d.data[i + 3] = 255;
+    }
+    g.putImageData(d, 0, 0);
+    return c;
+  });
+  return _noise;
+}
+function drawCrtSwitch(x, y, w, h) {
+  if (_tvPrevOn === null) { _tvPrevOn = state.tvOn; _tvPrevCh = state.tvCh; }
+  if (state.tvOn !== _tvPrevOn) { _tvEvent = state.tvOn ? 'on' : 'off'; _tvEventT = state.t; }
+  else if (state.tvOn && state.tvCh !== _tvPrevCh) { _tvEvent = 'ch'; _tvEventT = state.t; }
+  _tvPrevOn = state.tvOn; _tvPrevCh = state.tvCh;
+  if (!_tvEvent || !fxSettings.crtSwitch) return;
+  const k = (state.t - _tvEventT) / CRT_SLOW;
+  const mx = x + w / 2, my = y + h / 2;
+  if (_tvEvent === 'on') {
+    if (k > 0.45) { _tvEvent = null; return; }
+    const open = Math.min(1, k / 0.28);
+    const e = 1 - Math.pow(1 - open, 3);
+    const half = Math.max(1, h / 2 * e);
+    cx.fillStyle = '#020306';
+    cx.fillRect(x, y, w, my - half - y);
+    cx.fillRect(x, my + half, w, y + h - my - half);
+    cx.globalCompositeOperation = 'lighter';
+    cx.fillStyle = `rgba(220,235,255,${0.85 * (1 - e)})`;
+    cx.fillRect(x, my - half, w, half * 2);
+    cx.globalCompositeOperation = 'source-over';
+    if (k > 0.2) drawStatic(x, y, w, h, 0.35 * (1 - (k - 0.2) / 0.25));
+  } else if (_tvEvent === 'ch') {
+    if (k > 0.32) { _tvEvent = null; return; }
+    drawStatic(x, y, w, h, 0.75 * (1 - k / 0.32));
+    // a rolling band, like the vertical hold catching
+    const by = y + ((k * 3.2) % 1) * h;
+    cx.fillStyle = 'rgba(255,255,255,0.08)';
+    cx.fillRect(x, by, w, 6);
+  } else if (_tvEvent === 'off') {
+    if (k > 0.6) { _tvEvent = null; return; }
+    cx.globalCompositeOperation = 'lighter';
+    if (k < 0.18) {
+      const e = k / 0.18;
+      const lh = Math.max(1.2, h * 0.5 * (1 - e));
+      cx.fillStyle = `rgba(225,238,255,${0.7})`;
+      cx.fillRect(x, my - lh / 2, w, lh);
+    } else if (k < 0.3) {
+      const e = (k - 0.18) / 0.12;
+      const lw = w * (1 - e);
+      cx.fillStyle = 'rgba(235,245,255,0.85)';
+      cx.fillRect(mx - lw / 2, my - 0.8, lw, 1.6);
+    } else {
+      const a = 1 - (k - 0.3) / 0.3;
+      const g = cx.createRadialGradient(mx, my, 0, mx, my, 5);
+      g.addColorStop(0, `rgba(240,248,255,${0.9 * a})`);
+      g.addColorStop(1, 'rgba(240,248,255,0)');
+      cx.fillStyle = g;
+      cx.fillRect(mx - 6, my - 6, 12, 12);
+    }
+    cx.globalCompositeOperation = 'source-over';
+  }
+}
+function drawStatic(x, y, w, h, a) {
+  if (a <= 0) return;
+  const f = crtNoiseFrames()[(state.t * 30 | 0) % 4];
+  cx.save();
+  cx.globalAlpha = a;
+  cx.imageSmoothingEnabled = false;
+  cx.drawImage(f, x, y, w, h);
+  cx.restore();
 }
 
 function drawTvScreenContent(x, y, w, h) {

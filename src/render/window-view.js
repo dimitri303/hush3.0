@@ -8,7 +8,7 @@ import { cityDiag, drawAnimatedCityBillboards, drawCityFxDebugOverlay, drawCityW
 import { drawAtmosphereInfluence, drawSkylineClarityPass, getAtmMult, getDepthMult, getGlassMult, getRefMult } from './city-clarity.js';
 import { drawMoonPathDebug, getMoonPos, moonFxSettings } from './moon-fx.js';
 import { RH, RW } from '../core/constants.js';
-import { drawFlyingCars, drawRunningDrops, drawSearchlights, drawVentSteam, drawWindowEndFx, getPhasedMoon } from './scene-fx.js';
+import { drawTowerBeacons, drawFlyingCars, drawRunningDrops, drawSearchlights, drawVentSteam, drawWindowEndFx, getPhasedMoon } from './scene-fx.js';
 
 let canvas, layout, mixRGB3, rgbaFromRGB, state, timeProfile, visibleCtx;
 export function init(deps) {
@@ -442,6 +442,7 @@ export function drawWindowView(dt) {
   if (!cityDiag.noAtmosphere) { cx.save(); cx.globalAlpha=_atmMult; drawCityTimeAtmosphere(x,y,w,h,horizon); cx.restore(); }
   drawNeonLife(x,y,w,h);
   drawDroneLights(x,y,w,h);
+  drawTowerBeacons(cx);
   drawFlyingCars(cx,x,y,w,h,dt);
 
   // City FX — window lights + billboard overlays (behind glass/rain)

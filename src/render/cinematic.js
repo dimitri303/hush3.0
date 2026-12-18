@@ -446,8 +446,9 @@ export function drawCinematicGradePass() {
   cx.fillRect(0, 0, RW, RH);
 
   // 3. Lamp spill — warm bloom from lamp position into the room.
-  if (state.lampOn && layout.lamp) {
+  if ((state.lampGlow ?? +state.lampOn) > 0.01 && layout.lamp) {
     cx.globalCompositeOperation = 'screen';
+    cx.globalAlpha = state.lampGlow ?? 1;
     const lx = layout.lamp.x + layout.lamp.w * 0.55;
     const ly = layout.lamp.y + layout.lamp.h * 0.38;
     const lamp = cx.createRadialGradient(lx, ly, 0, lx, ly + 60, 220);
@@ -456,6 +457,7 @@ export function drawCinematicGradePass() {
     lamp.addColorStop(1,    'rgba(0,0,0,0)');
     cx.fillStyle = lamp;
     cx.fillRect(lx - 220, ly - 40, 440, 320);
+    cx.globalAlpha = 1;
   }
 
   // 4. City light softening — very faint cool wash over window area only.

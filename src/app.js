@@ -882,16 +882,40 @@ function updateParticles(dt) {
   const winTarget = state.winOpen ? 1 : 0;
   state.winAnim += (winTarget - state.winAnim) * dt * 2.5;
 
-  // Lightning — Poisson events during thunderstorm
+  // v3.1: the lamp warms up and cools down instead of snapping, with a brief
+  // filament flutter as it comes on
+  {
+    const target = state.lampOn ? 1 : 0;
+    const prev = state.lampLevel ?? target;
+    let lv = prev + (target - prev) * Math.min(1, dt * (state.lampOn ? 3.2 : 2.2));
+    if (Math.abs(target - lv) < 0.002) lv = target;
+    state.lampLevel = lv;
+    state.lampGlow = state.lampOn && lv < 0.85 && !prefersReducedMotion()
+      ? lv * (0.82 + 0.18 * Math.sin(state.t * 47) * Math.sin(state.t * 13))
+      : lv;
+  }
+
+  // Lightning — Poisson events during thunderstorm. v3.1: real strikes flicker,
+  // so each one has one or two quick after-flashes.
   if (state.weather.thunderstorm) {
     state.lightningNext -= dt;
     if (state.lightningNext <= 0) {
-      state.lightningFlash = prefersReducedMotion() ? 0.25 : 1;
+      const reduced = prefersReducedMotion();
+      state.lightningFlash = reduced ? 0.25 : 1;
+      state.lightningEchoes = reduced ? [] : [0.09 + Math.random() * 0.06, 0.22 + Math.random() * 0.12].slice(0, 1 + (Math.random() < 0.6 ? 1 : 0));
+      state.lightningAge = 0;
       triggerThunder(0.6 + Math.random() * 0.4, state.winOpen);
       state.lightningNext = 4 + Math.random() * 18;
     }
   }
   state.lightningFlash = Math.max(0, state.lightningFlash - dt * 6);
+  if (state.lightningEchoes?.length) {
+    state.lightningAge += dt;
+    if (state.lightningAge >= state.lightningEchoes[0]) {
+      state.lightningEchoes.shift();
+      state.lightningFlash = Math.max(state.lightningFlash, 0.45 + Math.random() * 0.35);
+    }
+  }
 
   // Helicopter — rare Poisson event
   state.helicopterNext -= dt;

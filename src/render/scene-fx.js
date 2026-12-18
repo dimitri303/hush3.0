@@ -17,6 +17,10 @@ export const FX_LIST = [
   ['focusDepth', 'FOCUS DEPTH'],
   ['ventSteam', 'STREET STEAM'],
   ['seasonTint', 'SEASONAL TINT'],
+  ['towerBeacons', 'TOWER BEACONS'],
+  ['windowBreeze', 'WINDOW BREEZE'],
+  ['crtSwitch', 'CRT SWITCHING'],
+  ['clockBlink', 'CLOCK BLINK'],
 ];
 
 export const fxSettings = Object.fromEntries(FX_LIST.map(([k]) => [k, true]));
@@ -158,7 +162,54 @@ export function drawFlyingCars(cx, x, y, w, h, dt) {
     cx.fillRect(px - c.dir * 3.8 * s - 0.6 * s, py - 0.6 * s, 1.2 * s, 1 * s);
     cx.fillStyle = `rgba(${c.col},${0.35 * glow})`;
     cx.fillRect(px - 3 * s, py + 1.2 * s, 6 * s, 0.8 * s);
+    // anti-collision strobe: a quick double blink
+    const ph = (state.t * 0.9 + c.bob) % 1;
+    if (ph < 0.05 || (ph > 0.12 && ph < 0.16)) {
+      cx.fillStyle = 'rgba(255,255,255,0.95)';
+      cx.fillRect(px - 0.7 * s, py - 2.2 * s, 1.4 * s, 1.4 * s);
+    }
     cx.globalCompositeOperation = 'source-over';
+  }
+  cx.restore();
+}
+
+// ── Red aviation beacons on the tower tops ─────────────────────────────
+// Logical positions picked from the painted skyline (static city art).
+const BEACONS = [
+  { x: 895, y: 186, ph: 0.0 },
+  { x: 725, y: 240, ph: 0.35 },
+  { x: 1139, y: 290, ph: 0.7 },
+  { x: 1309, y: 240, ph: 0.15 },
+  { x: 1411, y: 366, ph: 0.55 },
+];
+let _beacon = null;
+function beaconSprite() {
+  if (_beacon) return _beacon;
+  _beacon = mk(32, 32);
+  const g = _beacon.getContext('2d');
+  const rg = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  rg.addColorStop(0, 'rgba(255,235,225,1)');
+  rg.addColorStop(0.12, 'rgba(255,70,60,0.95)');
+  rg.addColorStop(0.4, 'rgba(255,40,40,0.25)');
+  rg.addColorStop(1, 'rgba(255,30,30,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 32, 32);
+  return _beacon;
+}
+export function drawTowerBeacons(cx) {
+  if (!fxSettings.towerBeacons) return;
+  const tp = timeProfile();
+  const vis = 0.35 + 0.65 * (tp.night + tp.sunset * 0.6);
+  const img = beaconSprite();
+  cx.save();
+  cx.globalCompositeOperation = 'lighter';
+  for (const b of BEACONS) {
+    // slow pulse: ~1.2s glow every 2.6s, eased in and out
+    const p = ((state.t / 2.6) + b.ph) % 1;
+    const on = p < 0.45 ? Math.sin((p / 0.45) * Math.PI) : 0;
+    if (on < 0.02) continue;
+    cx.globalAlpha = on * vis;
+    const r = 7 + 3 * on;
+    cx.drawImage(img, b.x - r, b.y - r, r * 2, r * 2);
   }
   cx.restore();
 }
@@ -333,7 +384,8 @@ export function drawRoomFx(cx, RW, RH, dt) {
   const win = layout.win;
 
   // Lamp light shafts with drifting dust
-  if (fxSettings.lampShafts && state.lampOn) {
+  const lampLv = state.lampGlow ?? (state.lampOn ? 1 : 0);
+  if (fxSettings.lampShafts && lampLv > 0.01) {
     const mouth = layout.lampMouth, tgt = layout.lampTarget;
     const len = Math.max(60, (tgt.y - mouth.y) * 1.9);
     const img = lampShaftSprite(len, 14, 70);
@@ -343,7 +395,7 @@ export function drawRoomFx(cx, RW, RH, dt) {
     cx.translate(mouth.x, mouth.y + 6);
     cx.rotate(-ang);
     cx.globalCompositeOperation = 'screen';
-    cx.globalAlpha = 0.32 * breathe;
+    cx.globalAlpha = 0.32 * breathe * lampLv;
     cx.drawImage(img, -img.width / 2, 0);
     // dust motes inside the cone
     cx.globalCompositeOperation = 'lighter';
@@ -353,7 +405,7 @@ export function drawRoomFx(cx, RW, RH, dt) {
       const half = 14 + (70 - 14) * v;
       const u = (p.u - 0.5) * 2 * half * 0.8 + Math.sin(state.t * 0.6 + p.ph) * 6;
       const tw = 0.5 + 0.5 * Math.sin(state.t * 1.7 + p.ph);
-      cx.globalAlpha = 0.5 * tw * Math.sin(Math.PI * v);
+      cx.globalAlpha = 0.5 * tw * Math.sin(Math.PI * v) * lampLv;
       cx.fillStyle = 'rgba(255,225,180,1)';
       cx.fillRect(u, v * len, p.s, p.s);
     }

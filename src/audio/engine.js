@@ -66,6 +66,26 @@ const RAIN_GAIN_OPEN   = 0.90;
 const RAIN_FREQ_CLOSED = 900;
 const RAIN_FREQ_OPEN   = 6000;
 
+// ── Volume (v3.1): user levels per bus, 0..1.5 x the tuned default, saved ──────
+const BUS_DEFAULT = { master: 0.85, music: 0.80, weather: 1.15, city: 0.50 };
+const VOL_KEY = 'hush.volume.v1';
+const _vol = { master: 1, music: 1, weather: 1, city: 1 };
+try { Object.assign(_vol, JSON.parse(localStorage.getItem(VOL_KEY) || '{}')); } catch { /* ignore */ }
+
+export function getVolume(key) { return _vol[key] ?? 1; }
+export function setVolume(key, v) {
+  if (!(key in _vol)) return;
+  _vol[key] = Math.max(0, Math.min(1.5, +v || 0));
+  try { localStorage.setItem(VOL_KEY, JSON.stringify(_vol)); } catch { /* ignore */ }
+  const bus = { master: masterBus, music: musicBus, weather: weatherBus, city: cityBus }[key];
+  if (actx && bus) {
+    const now = actx.currentTime;
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(BUS_DEFAULT[key] * _vol[key], now + 0.15);
+  }
+}
+
 // ── Init ──────────────────────────────────────────────
 
 export function ensureAudioContext() {
@@ -75,10 +95,10 @@ export function ensureAudioContext() {
   }
   actx = new (window.AudioContext || window.webkitAudioContext)();
 
-  masterBus  = actx.createGain(); masterBus.gain.value  = 0.85;
-  musicBus   = actx.createGain(); musicBus.gain.value   = 0.80;
-  weatherBus = actx.createGain(); weatherBus.gain.value = 1.15;
-  cityBus    = actx.createGain(); cityBus.gain.value    = 0.50;
+  masterBus  = actx.createGain(); masterBus.gain.value  = BUS_DEFAULT.master  * _vol.master;
+  musicBus   = actx.createGain(); musicBus.gain.value   = BUS_DEFAULT.music   * _vol.music;
+  weatherBus = actx.createGain(); weatherBus.gain.value = BUS_DEFAULT.weather * _vol.weather;
+  cityBus    = actx.createGain(); cityBus.gain.value    = BUS_DEFAULT.city    * _vol.city;
   cyberBus   = actx.createGain(); cyberBus.gain.value   = 0.60;
 
   musicBus.connect(masterBus);

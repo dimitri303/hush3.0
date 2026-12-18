@@ -40,8 +40,8 @@ export function setupUiControls(deps) {
     }
 
     if (hit.id === 'clock') {
-      UI.timeUi.classList.toggle('show');
-      showLabel('[ TIME ]', '#7de8ff', 1.2);
+      UI.wmUi.classList.add('show'); // v3.1: the clock opens Settings
+      showLabel('[ SETTINGS ]', '#7de8ff', 1.2);
       return;
     }
 
@@ -84,13 +84,12 @@ export function setupUiControls(deps) {
   });
 
   UI.back.addEventListener('click', () => setFocus(null));
-  UI.clock.addEventListener('click', () => UI.timeUi.classList.toggle('show'));
+  UI.clock.addEventListener('click', () => UI.wmUi.classList.toggle('show'));
   UI.wm.addEventListener('click', () => UI.wmUi.classList.toggle('show'));
 
   document.querySelectorAll('[data-time]').forEach((el) => {
     el.addEventListener('click', () => {
       const mode = el.dataset.time;
-      UI.timeUi.classList.remove('show');
       if (mode === 'cycle') {
         state.timeMode = 'auto';
         state.timeCycle = true;

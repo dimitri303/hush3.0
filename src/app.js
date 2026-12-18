@@ -5,6 +5,9 @@ import { images, loadAssets } from './assets/loader.js';
 import { createLayout, hotspots, tracks } from './scene/config.js';
 import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
 import { createAmbient } from './ui/ambient.js';
+import { createMenu } from './ui/menu.js';
+
+let settingsMenu = null; // set once the menu is wired (see createMenu below)
 import { restoreSettings, saveSettings } from './core/settings.js';
 import { clamp, lerp, ease, rr, gaussian, mixColor } from './core/math.js';
 import { setupDebugControls } from './debug/controls.js';
@@ -385,7 +388,7 @@ fpsChips.forEach((el) => el.addEventListener('click', () => {
   showLabel(`[ ${gfx.fpsCap} FPS ]`, '#b8f3ff', 1);
   updateUiState();
 }));
-UI.clock.style.display = 'none'; // hidden by default; press C to show
+UI.clock.style.display = 'none'; // hidden by default; Settings → Display → Clock shows it
 createPresenceToast(() => gfx.presenceToasts);
 initGuestbook();
 initCityFx(timeProfile);
@@ -1148,6 +1151,7 @@ function updateUiState() {
   UI.winToggle.textContent = state.winOpen ? 'CLOSE WINDOW' : 'OPEN WINDOW';
   UI.winLean.classList.toggle('on', state.leanOut);
   UI.winLean.textContent = state.leanOut ? 'STEP BACK' : 'LEAN OUT';
+  settingsMenu?.sync();
   UI.adaptiveToggle.classList.toggle('on', gfx.adaptiveQuality);
   UI.resChips.forEach((el) => el.classList.toggle('on', el.dataset.res === gfx.qualityMode));
   fpsChips.forEach((el) => el.classList.toggle('on', Number(el.dataset.fps) === gfx.fpsCap));
@@ -1328,6 +1332,16 @@ document.getElementById('weatherLive')?.addEventListener('click', () => {
   updateUiState();
 });
 
+// v3.1: the one Settings menu (⚙, the clock, or M)
+settingsMenu = createMenu({
+  state,
+  UI,
+  updateUiState,
+  showLabel,
+  onAudioInteract: ensureAudioContext,
+  refreshLiveWeather: () => liveWeather.refresh(),
+});
+
 // v3.1: idle fade, slow drift camera and full-screen mode (F)
 const ambient = createAmbient({ state, showLabel, prefersReducedMotion });
 
@@ -1398,6 +1412,7 @@ const debugPanelDeps = {
 
 let _cityPanelLoad = null;
 window.addEventListener('keydown', (e) => {
+  if (!gfx.debug) return; // v3.1: developer panel, debug mode only
   if (!(e.key === 'l' || e.key === 'L') || e.ctrlKey || e.metaKey || e.altKey || _cityPanelLoad) return;
   const active = document.activeElement;
   if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;
@@ -1410,6 +1425,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 const cityPanelDeps = {
+  isDebug: () => gfx.debug,
   settings:           cityFxSettings,
   quads:              billboardQuads,
   billboards:         CITY_BILLBOARDS,
@@ -1458,18 +1474,12 @@ const cityPanelDeps = {
   document.addEventListener('mouseup', () => { _drag = null; });
 }
 
-// C key — toggle HTML clock overlay (off by default; physical clock is primary)
-window.addEventListener('keydown', (e) => {
-  if ((e.key === 'c' || e.key === 'C') && !DEBUG_LAYOUT && !e.ctrlKey && !e.metaKey && !_speakerCalibMode) {
-    const visible = UI.clock.style.display !== 'none';
-    UI.clock.style.display = visible ? 'none' : '';
-    showLabel(visible ? '[ CLOCK HIDDEN ]' : '[ CLOCK SHOWN ]', '#7de8ff', 1.1);
-  }
-});
 
 // W key — speaker driver calibration mode
 window.addEventListener('keydown', (e) => {
   // Toggle calibration — skip if user is typing in an input or debug layout is active
+  // v3.1: developer tool, only while debug mode (Ctrl+Shift+G) is on
+  if (!gfx.debug && !_speakerCalibMode) return;
   if ((e.key === 'w' || e.key === 'W') && !e.ctrlKey && !e.metaKey && !e.shiftKey && !DEBUG_LAYOUT) {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;

@@ -7,7 +7,6 @@ export function createUi() {
     clock: document.getElementById('clock'),
     clkTxt: document.getElementById('clkTxt'),
     timeTxt: document.getElementById('timeTxt'),
-    timeUi: document.getElementById('timeUi'),
     timeChips,
     wm: document.getElementById('wm'),
     wmUi: document.getElementById('wmUi'),

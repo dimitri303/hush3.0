@@ -29,9 +29,23 @@
   body.hush-fullscreen #hud{display:none}
   body.hush-fullscreen #c{box-shadow:none;border-radius:0}
   #wm{position:absolute;left:22px;bottom:16px;padding:8px 12px;border:1px solid rgba(255,255,255,.08);background:rgba(8,10,16,.42);backdrop-filter:blur(10px);font-size:12px;letter-spacing:.16em;color:#90a3bb;cursor:pointer;pointer-events:auto;user-select:none}
-  #wmUi{position:absolute;left:22px;bottom:56px;display:flex;flex-direction:column;gap:8px;pointer-events:none;opacity:0;transform:translateY(6px);transition:.22s ease}
+  #wmUi{position:absolute;left:22px;bottom:58px;width:min(92vw,440px);max-height:calc(100vh - 100px);overflow:auto;padding:14px 16px 12px;
+    background:rgba(7,9,15,.86);border:1px solid rgba(154,204,255,.14);backdrop-filter:blur(16px);box-shadow:0 20px 60px rgba(0,0,0,.55);
+    display:flex;flex-direction:column;gap:12px;pointer-events:none;opacity:0;transform:translateY(8px);transition:.22s ease;z-index:20}
   #wmUi.show{pointer-events:auto;opacity:1;transform:translateY(0)}
   #wmUi .frow{display:flex;gap:6px;flex-wrap:wrap}
+  #wmUi .frow + .frow{margin-top:6px}
+  .mhead{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:.28em;color:#b2c4db}
+  .mclose{cursor:pointer;color:#8ea1b7;padding:2px 6px}
+  .mclose:hover{color:#dce6f2}
+  .msec{border-top:1px solid rgba(255,255,255,.06);padding-top:10px}
+  .mlbl{font-size:10px;letter-spacing:.26em;color:#7f93ab;margin-bottom:8px}
+  #wmUi .mchip{padding:6px 9px;font-size:10px}
+  .mslider{display:grid;grid-template-columns:118px 1fr 38px;align-items:center;gap:10px;font-size:10px;letter-spacing:.16em;color:#a9b8ca;margin:4px 0}
+  .mslider input{width:100%;accent-color:#89dfff}
+  .mslider em{font-style:normal;text-align:right;color:#cbeeff}
+  .mfoot{border-top:1px solid rgba(255,255,255,.06);padding-top:10px;font-size:10px;letter-spacing:.1em;color:#7f93ab}
+  .mfoot b{color:#cbeeff;font-weight:600;border:1px solid rgba(255,255,255,.14);padding:1px 5px;margin-right:3px}
   #label{position:absolute;left:50%;top:20px;transform:translateX(-50%);padding:8px 14px;background:rgba(5,8,13,.6);border:1px solid rgba(255,255,255,.08);font-size:12px;letter-spacing:.18em;color:var(--cyan);opacity:0;transition:.24s ease}
   #label.show{opacity:1}
   #back{position:absolute;left:22px;top:20px;padding:10px 14px;background:var(--panel);border:1px solid var(--panel-border);font-size:12px;letter-spacing:.18em;color:#d8e2ef;opacity:0;pointer-events:none;transition:.24s ease;cursor:pointer}
@@ -48,8 +62,6 @@
   .chip.on,.btn.on,.mchip.on{background:rgba(137,223,255,.12);border-color:rgba(137,223,255,.34);color:#cbeeff}
   .btn.amber.on{background:rgba(255,206,138,.12);border-color:rgba(255,206,138,.35);color:#ffe7c2}
   .mchip{pointer-events:auto}
-  #timeUi{position:absolute;right:22px;top:114px;display:flex;flex-direction:column;gap:8px;pointer-events:none;opacity:0;transform:translateY(-6px);transition:.22s ease}
-  #timeUi.show{pointer-events:auto;opacity:1;transform:translateY(0)}
   #init{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%, rgba(28,21,46,.65), rgba(2,2,4,.96));z-index:8;transition:opacity .8s ease, visibility .8s ease}
   #init.hide{opacity:0;visibility:hidden}
   .logo{font-size:42px;letter-spacing:.55em;color:#edf4ff;text-indent:.55em}
@@ -208,32 +220,75 @@
   <div id="hud">
     <div id="label"></div>
     <div id="back">◀ BACK</div>
-    <div id="wm">HUSH OS 3.1</div>
-    <div id="wmUi">
-      <div class="frow">
-        <div class="mchip on" id="adaptiveToggle">ADAPTIVE</div>
+    <div id="wm" title="Settings (M)">HUSH OS 3.1</div>
+    <div id="wmUi" role="dialog" aria-label="Hush settings">
+      <div class="mhead"><span>SETTINGS</span><span class="mclose" id="menuClose" title="Close (Esc)">✕</span></div>
+
+      <div class="msec">
+        <div class="mlbl">TIME</div>
+        <div class="frow">
+          <div class="mchip" data-time="auto">REAL TIME</div>
+          <div class="mchip" data-time="day">DAY</div>
+          <div class="mchip" data-time="sunset">SUNSET</div>
+          <div class="mchip" data-time="night">NIGHT</div>
+          <div class="mchip" data-time="cycle">CYCLE</div>
+        </div>
       </div>
-      <div class="frow">
-        <div class="mchip" data-res="720p">720p</div>
-        <div class="mchip on" data-res="900p">900p</div>
-        <div class="mchip" data-res="1080p">1080p</div>
+
+      <div class="msec">
+        <div class="mlbl">WEATHER</div>
+        <div class="frow">
+          <div class="mchip" id="weatherLiveMenu" data-action="weather-live">LIVE LONDON</div>
+          <div class="mchip" data-action="weather-clear">CLEAR</div>
+          <div class="mchip" data-weather="rain">RAIN</div>
+          <div class="mchip" data-weather="snow">SNOW</div>
+          <div class="mchip" data-weather="thunderstorm">STORM</div>
+        </div>
       </div>
-      <div class="frow">
-        <div class="mchip on" data-fps="30">30 FPS</div>
-        <div class="mchip" data-fps="60">60 FPS</div>
+
+      <div class="msec">
+        <div class="mlbl">ROOM</div>
+        <div class="frow">
+          <div class="mchip" data-action="lamp">LAMP</div>
+          <div class="mchip" data-action="window">WINDOW OPEN</div>
+          <div class="mchip" data-theme="classic">CLASSIC</div>
+          <div class="mchip" data-theme="cool-world">COOL WORLD</div>
+        </div>
+        <div class="frow">
+          <div class="mchip" data-action="tv-off">TV OFF</div>
+          <div class="mchip" data-tvch="0">AMBIENT</div>
+          <div class="mchip" data-tvch="1">ANIME</div>
+          <div class="mchip" data-tvch="2">NIGHT DRIVE</div>
+        </div>
       </div>
-      <div class="frow">
-        <div class="mchip" id="fullscreenToggle">FULL SCREEN (F)</div>
+
+      <div class="msec">
+        <div class="mlbl">SOUND</div>
+        <label class="mslider"><span>MASTER</span><input type="range" min="0" max="150" step="1" data-vol="master"><em></em></label>
+        <label class="mslider"><span>MUSIC</span><input type="range" min="0" max="150" step="1" data-vol="music"><em></em></label>
+        <label class="mslider"><span>RAIN &amp; WEATHER</span><input type="range" min="0" max="150" step="1" data-vol="weather"><em></em></label>
+        <label class="mslider"><span>CITY</span><input type="range" min="0" max="150" step="1" data-vol="city"><em></em></label>
       </div>
+
+      <div class="msec">
+        <div class="mlbl">DISPLAY</div>
+        <div class="frow">
+          <div class="mchip on" id="adaptiveToggle">AUTO</div>
+          <div class="mchip" data-res="720p">720p</div>
+          <div class="mchip on" data-res="900p">900p</div>
+          <div class="mchip" data-res="1080p">1080p</div>
+        </div>
+        <div class="frow">
+          <div class="mchip on" data-fps="30">30 FPS</div>
+          <div class="mchip" data-fps="60">60 FPS</div>
+          <div class="mchip" id="fullscreenToggle">FULL SCREEN</div>
+          <div class="mchip" data-action="clock">ON-SCREEN CLOCK</div>
+        </div>
+      </div>
+
+      <div class="mfoot"><b>M</b> settings&nbsp;&nbsp;·&nbsp;&nbsp;<b>F</b> full screen&nbsp;&nbsp;·&nbsp;&nbsp;<b>Esc</b> back<br>Click any object in the room to use it.</div>
     </div>
     <div id="clock">SUITE 27<span class="time" id="clkTxt">22:47</span><span class="mode" id="timeTxt">NIGHT</span></div>
-    <div id="timeUi">
-      <div class="mchip" data-time="day">DAY</div>
-      <div class="mchip" data-time="sunset">SUNSET</div>
-      <div class="mchip" data-time="night">NIGHT</div>
-      <div class="mchip" data-time="cycle">CYCLE</div>
-      <div class="mchip" data-time="auto">AUTO</div>
-    </div>
     <div id="focusUi">
       <div class="fcard" id="hifiUi">
         <div class="ftitle">── HI-FI / MUSIC ──</div>

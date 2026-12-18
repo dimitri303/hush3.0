@@ -44,7 +44,7 @@ Each pass module exports a factory that returns a `render` function and a `compo
 - **No per-frame blur filters:** bloom, atmosphere, light wrap and reflection blur once per pass render into a `createBlurCache` (`src/render/passes/blur-cache.js`), and composite with a plain `drawImage`. Don't add `ctx.filter = 'blur(...)'` to a composite function.
 - **No per-frame `shadowBlur` on props:** `drawImageFit` with a `shadow` option bakes the image plus its shadow into a sprite per render scale. The clock text glow is baked once a minute.
 - **Adaptive quality** is judged on measured render work per frame against the frame cap budget, not on the frame interval.
-- **Assets:** props are resized WebP (aspect ratio kept, so layout values still apply). The anime video loads only when that channel plays. Debug panels are loaded on first use (Ctrl+Shift+G, L).
+- **Assets:** props are resized WebP (aspect ratio kept, so layout values still apply). The anime video loads only when that channel plays. Debug panels are loaded on first use (Ctrl+Shift+G, then L).
 
 ### Ambient and live features (v3.1)
 
@@ -52,6 +52,7 @@ Each pass module exports a factory that returns a `render` function and a `compo
 - **`src/scene/live-env.js`**: AUTO time uses the London clock, and the day/sunset/night blend is remapped so daylight and the sunset glow follow today's real London sunrise and sunset. LIVE weather (chip in the window card, on by default) polls Open-Meteo every 15 minutes; choosing a weather chip by hand turns LIVE off.
 - **City life:** `src/render/city-fx.js` is on by default in 'alive' mode: it animates light over the painted billboards (glow spill, colour drift, scan band, periodic content 'cuts', rare flicker) and adds twinkling window lights. Billboard outlines are a debug aid and always start hidden. Saved settings use the `hush_cityfx_settings_v2` key.
 - **Sound:** thunder, snow/storm wind and a faint future-city ambience (window open only) are generated with Web Audio in `src/audio/engine.js`; no audio files.
+- **Settings menu and shortcuts:** `src/ui/menu.js` drives the single Settings panel (`#wmUi` in index.html), opened by the bottom-left button, the room clock or M. It holds time, weather (incl. LIVE LONDON), room (lamp, window, theme, TV), sound (master, music, rain and weather, city volume sliders, saved under `hush.volume.v1` by `setVolume` in the audio engine) and display (quality, FPS, full screen, on-screen clock). User shortcuts are only M, F and Esc (Esc closes the menu first, then leaves a focused object). Developer keys (W speaker calibration, L city panel, the debug keybinds) only work after Ctrl+Shift+G turns debug mode on. Don't add new user-facing shortcuts; add a menu control instead.
 - **Radio:** the hi-fi's RADIO source plays SomaFM streams listed in `radioStations` in `src/scene/config.js`; PREV/NEXT change station. Spotify is still a placeholder.
 
 ### Render modules (split out of app.js in v3.1)

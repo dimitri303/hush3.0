@@ -3,6 +3,8 @@ import { createPresenceToast } from './ui/presence-toast.js';
 import { initGuestbook, openGuestbook } from './ui/guestbook.js';
 import { images, loadAssets } from './assets/loader.js';
 import { createLayout, hotspots, tracks } from './scene/config.js';
+import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
+import { createAmbient } from './ui/ambient.js';
 import { clamp, lerp, ease, rr, gaussian, mixColor } from './core/math.js';
 import { setupDebugControls } from './debug/controls.js';
 import { createBloomPass } from './render/passes/bloom.js';
@@ -15,7 +17,7 @@ import { createReflectionPass } from './render/passes/reflection.js';
 import { createContactShadowPass } from './render/passes/contact-shadows.js';
 import { createDepthPolishPass } from './render/passes/depth-polish.js';
 import { setupUiControls } from './ui/controls.js';
-import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser } from './audio/engine.js';
+import { ensureAudioContext, syncAudioToState, getAudioBuses, getMusicAnalyser, getRadioStationName } from './audio/engine.js';
 import {
   initCityFx, getCityFxNightFactor,
   drawAnimatedCityBillboards, drawCityWindowLights, drawCityFxDebugOverlay,
@@ -787,8 +789,8 @@ function updateClock(dt) {
     const elapsedMinutes = ((performance.now() - state.cycleAt) / 1000) * 5;
     state.currentMinutes = (state.cycleMinutesBase + elapsedMinutes) % 1440;
   } else if (state.timeMode === 'auto') {
-    const now = new Date();
-    state.currentMinutes = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    // v3.1: AUTO follows the London clock (see src/scene/live-env.js)
+    state.currentMinutes = londonMinutes();
   }
 
   if (state.timeMode === 'day') state.currentMinutes = 13 * 60;
@@ -803,7 +805,9 @@ function updateClock(dt) {
     UI.clkTxt.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
-  const hour = state.currentMinutes / 60;
+  // v3.1: in AUTO, light follows today's real London sunrise and sunset
+  const liveSun = state.timeMode === 'auto' && !state.timeCycle;
+  const hour = liveSun ? sceneHourFor(state.currentMinutes) : state.currentMinutes / 60;
   const day = gaussian(hour, 13, 4.4);
   const sunset = gaussian(hour, 18.4, 1.35) * 1.5;
   const night = Math.max(gaussian(hour, 23.4, 4.0), gaussian(hour, 3.0, 3.2));
@@ -2410,7 +2414,7 @@ function drawHifiRack() {
   cx.fillRect(disp.x, disp.y, disp.w, disp.h);
   cx.font = '8px sans-serif';
   cx.fillStyle = '#a7e4ff';
-  cx.fillText(tr.title, disp.x + 6, disp.y + 9);
+  cx.fillText(state.musicSource === 'radio' ? getRadioStationName(state) : tr.title, disp.x + 6, disp.y + 9);
   cx.fillStyle = '#d593ff';
   cx.fillText(state.musicSource.toUpperCase(), disp.x + disp.w - 42, disp.y + 9);
   cx.restore();
@@ -3258,6 +3262,7 @@ function render(ts) {
   state.lastTs = ts;
   state.t = ts / 1000;
   updateClock(dt);
+  ambient.update(dt, state.t);
   updateParticles(dt);
   updateMicroMotion(dt);
   _speakerEnergy = readSpeakerEnergy(getMusicAnalyser(), state.musicOn);
@@ -3388,6 +3393,7 @@ function updateUiState() {
   document.querySelectorAll('[data-source]').forEach(el => el.classList.toggle('on', el.dataset.source === state.musicSource));
   document.querySelectorAll('[data-tvch]').forEach(el => el.classList.toggle('on', +el.dataset.tvch === state.tvCh));
   document.querySelectorAll('[data-weather]').forEach(el => el.classList.toggle('on', !!state.weather[el.dataset.weather]));
+  document.getElementById('weatherLive')?.classList.toggle('on', !!state.weatherLive);
   document.querySelectorAll('[data-theme]').forEach(el => el.classList.toggle('on', el.dataset.theme === state.theme));
   const themeOverlayEl = document.getElementById('themeOverlay');
   if (themeOverlayEl) themeOverlayEl.classList.toggle('active', state.theme === 'cool-world');
@@ -3557,7 +3563,29 @@ setupUiControls({
   applyTheme,
   onAudioInteract: ensureAudioContext,
   openGuestbook,
+  getRadioStationName,
 });
+
+// v3.1: live London weather on the window (LIVE chip in the window card)
+const liveWeather = startLiveWeather({
+  state,
+  onChange: (w) => {
+    updateUiState();
+    const name = w.thunderstorm ? 'STORM' : w.snow ? 'SNOW' : w.rain ? 'RAIN' : 'CLEAR';
+    showLabel(`[ LIVE WEATHER · ${name} ]`, '#c7f0ff', 1.6);
+  },
+});
+document.getElementById('weatherLive')?.addEventListener('click', () => {
+  ensureAudioContext();
+  state.weatherLive = !state.weatherLive;
+  try { localStorage.setItem('hush.weatherLive', state.weatherLive ? '1' : '0'); } catch {}
+  showLabel(state.weatherLive ? '[ LIVE WEATHER ]' : '[ LIVE WEATHER OFF ]', '#c7f0ff');
+  if (state.weatherLive) liveWeather.refresh();
+  updateUiState();
+});
+
+// v3.1: idle fade, slow drift camera and full-screen mode (F)
+const ambient = createAmbient({ state, showLabel });
 
 state.toggleAdaptiveQuality = () => {
   gfx.adaptiveQuality = !gfx.adaptiveQuality;

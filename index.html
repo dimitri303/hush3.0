@@ -22,7 +22,12 @@
   #wrap{position:relative;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center}
   #c{display:block;image-rendering:auto;box-shadow:0 0 0 1px rgba(255,255,255,.04), 0 25px 80px rgba(0,0,0,.5);border-radius:12px}
   #overlay{position:absolute;inset:0;pointer-events:none}
-  #hud{position:absolute;inset:0;pointer-events:none}
+  #hud{position:absolute;inset:0;pointer-events:none;transition:opacity 1.4s ease}
+  #wrap{will-change:transform}
+  body.hush-idle #hud{opacity:0}
+  body.hush-idle, body.hush-idle #c{cursor:none !important}
+  body.hush-fullscreen #hud{display:none}
+  body.hush-fullscreen #c{box-shadow:none;border-radius:0}
   #wm{position:absolute;left:22px;bottom:16px;padding:8px 12px;border:1px solid rgba(255,255,255,.08);background:rgba(8,10,16,.42);backdrop-filter:blur(10px);font-size:12px;letter-spacing:.16em;color:#90a3bb;cursor:pointer;pointer-events:auto;user-select:none}
   #wmUi{position:absolute;left:22px;bottom:56px;display:flex;flex-direction:column;gap:8px;pointer-events:none;opacity:0;transform:translateY(6px);transition:.22s ease}
   #wmUi.show{pointer-events:auto;opacity:1;transform:translateY(0)}
@@ -217,6 +222,9 @@
         <div class="mchip on" data-fps="30">30 FPS</div>
         <div class="mchip" data-fps="60">60 FPS</div>
       </div>
+      <div class="frow">
+        <div class="mchip" id="fullscreenToggle">FULL SCREEN (F)</div>
+      </div>
     </div>
     <div id="clock">SUITE 27<span class="time" id="clkTxt">22:47</span><span class="mode" id="timeTxt">NIGHT</span></div>
     <div id="timeUi">
@@ -259,6 +267,7 @@
           <div class="chip on" data-weather="rain">RAIN</div>
           <div class="chip" data-weather="snow">SNOW</div>
 <div class="chip" data-weather="thunderstorm">STORM</div>
+          <div class="chip" id="weatherLive">LIVE</div>
         </div>
       </div>
       <div class="fcard" id="holoUi">

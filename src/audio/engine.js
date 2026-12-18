@@ -21,6 +21,8 @@ const lightRainEl = new Audio('assets/ambience/light-rain.mp3');
 lightRainEl.loop    = true;
 lightRainEl.preload = 'metadata'; // v3.1: stream on demand rather than buffering 12 minutes up front
 
+import { radioStations } from '../scene/config.js';
+
 // ── Node refs ─────────────────────────────────────────
 let actx = null;
 
@@ -195,6 +197,9 @@ export function syncAudioToState(state) {
     else           _fadeOutVinyl();
   }
 
+  // ── Radio ──
+  _syncRadio(state);
+
   // ── Light rain ──
   const wantRain   = !!(state.weather.rain || state.weather.thunderstorm);
   const winOpen    = !!state.winOpen;
@@ -216,6 +221,74 @@ export function syncAudioToState(state) {
       _adjustRainWindow(rainTarget, filterFreq);
     }
   }
+}
+
+// ── Radio (v3.1) ──────────────────────────────────────
+// Live streams are cross-origin. With CORS the stream goes through musicBus,
+// so the master volume and the speaker visualiser follow it. If the station
+// refuses CORS, it falls back to a plain audio element at the same level.
+let _radioEl      = null;
+let _radioRouted  = false;
+let _radioGain    = null;
+let _radioPlaying = -1;   // station index currently playing, -1 = off
+
+function _radioLevel() { return musicBus ? musicBus.gain.value * 0.8 : 0.64; }
+
+function _stopRadio() {
+  if (!_radioEl) return;
+  _radioEl.pause();
+  _radioEl.removeAttribute('src'); // stop downloading the live stream
+  _radioEl.load();
+  _radioPlaying = -1;
+}
+
+function _makeRadioEl(withCors) {
+  const el = new Audio();
+  el.preload = 'none';
+  if (withCors) el.crossOrigin = 'anonymous';
+  el.addEventListener('error', () => {
+    if (!el.getAttribute('src')) return;
+    if (withCors && !_radioRouted) {
+      // No CORS on this stream: retry once as a plain element
+      console.warn('[hush audio] radio CORS refused, playing without the visualiser');
+      const idx = _radioPlaying;
+      _radioEl = _makeRadioEl(false);
+      _radioPlaying = -1;
+      _startRadio(idx);
+    } else {
+      console.warn('[hush audio] radio stream error');
+    }
+  });
+  return el;
+}
+
+function _startRadio(idx) {
+  const station = radioStations[idx];
+  if (!station) return;
+  if (!_radioEl) _radioEl = _makeRadioEl(true);
+  if (actx && !_radioRouted && _radioEl.crossOrigin === 'anonymous') {
+    _radioGain = actx.createGain();
+    _radioGain.gain.value = 0.8;
+    actx.createMediaElementSource(_radioEl).connect(_radioGain);
+    _radioGain.connect(musicBus);
+    _radioRouted = true;
+  }
+  if (!_radioRouted) _radioEl.volume = Math.min(1, _radioLevel());
+  _radioEl.src = station.url;
+  _radioPlaying = idx;
+  _radioEl.play().catch((e) => console.warn('[hush audio] radio play:', e.message || e));
+}
+
+function _syncRadio(state) {
+  const want = !!(state.musicOn && state.musicSource === 'radio');
+  const idx = ((state.radioStation || 0) % radioStations.length + radioStations.length) % radioStations.length;
+  if (!want) { if (_radioPlaying !== -1) _stopRadio(); return; }
+  if (_radioPlaying !== idx) _startRadio(idx);
+}
+
+export function getRadioStationName(state) {
+  const n = radioStations.length;
+  return radioStations[((state.radioStation || 0) % n + n) % n]?.name || '';
 }
 
 // ── Debug panel access ────────────────────────────────

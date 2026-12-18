@@ -98,3 +98,11 @@ export const tracks = [
   { title: 'Tokyo Static', subtitle: 'Hush Radio', coverHue: '#ff94db' },
   { title: 'Hush', subtitle: 'Suite 27', coverHue: '#b1a1ff' }
 ];
+
+// v3.1: internet radio for the hi-fi's RADIO source (PREV / NEXT change station).
+// SomaFM is listener-supported and commercial-free; swap or add stations here.
+export const radioStations = [
+  { name: 'Groove Salad', url: 'https://ice2.somafm.com/groovesalad-128-mp3' },
+  { name: 'Drone Zone',   url: 'https://ice2.somafm.com/dronezone-128-mp3' },
+  { name: 'Fluid',        url: 'https://ice2.somafm.com/fluid-128-mp3' },
+];

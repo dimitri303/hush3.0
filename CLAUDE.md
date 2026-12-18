@@ -9,9 +9,10 @@ pnpm dev          # Start Vite dev server on port 5173
 pnpm build        # Production build
 pnpm preview      # Preview production build
 pnpm typecheck    # TypeScript validation (no emit)
+pnpm check:assets # Every loaded asset exists in public/assets (also runs in CI on PRs)
 ```
 
-There are no test or lint scripts defined.
+There are no unit test or lint scripts. `.github/workflows/ci.yml` runs typecheck, check:assets and build on every pull request.
 
 ## Architecture
 
@@ -44,6 +45,12 @@ Each pass module exports a factory that returns a `render` function and a `compo
 - **No per-frame `shadowBlur` on props:** `drawImageFit` with a `shadow` option bakes the image plus its shadow into a sprite per render scale. The clock text glow is baked once a minute.
 - **Adaptive quality** is judged on measured render work per frame against the frame cap budget, not on the frame interval.
 - **Assets:** props are resized WebP (aspect ratio kept, so layout values still apply). The anime video loads only when that channel plays. Debug panels are loaded on first use (Ctrl+Shift+G, L).
+
+### Ambient and live features (v3.1)
+
+- **`src/ui/ambient.js`**: after 25s without input the HUD fades and cursor hides, and a slow drift camera (CSS transform on `#wrap`) eases in. F (or FULL SCREEN in the bottom-left menu) toggles browser full screen with all UI hidden.
+- **`src/scene/live-env.js`**: AUTO time uses the London clock, and the day/sunset/night blend is remapped so daylight and the sunset glow follow today's real London sunrise and sunset. LIVE weather (chip in the window card, on by default) polls Open-Meteo every 15 minutes; choosing a weather chip by hand turns LIVE off.
+- **Radio:** the hi-fi's RADIO source plays SomaFM streams listed in `radioStations` in `src/scene/config.js`; PREV/NEXT change station. Spotify is still a placeholder.
 
 ### Key modules
 

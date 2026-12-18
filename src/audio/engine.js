@@ -203,6 +203,9 @@ export function syncAudioToState(state) {
   // ── Wind (snow / storm) ──
   _syncWind(state);
 
+  // ── City ambience (window open) ──
+  _syncCity(state);
+
   // ── Light rain ──
   const wantRain   = !!(state.weather.rain || state.weather.thunderstorm);
   const winOpen    = !!state.winOpen;
@@ -381,6 +384,130 @@ function _syncWind(state) {
     _windGain.gain.setValueAtTime(_windGain.gain.value, now);
     _windGain.gain.linearRampToValueAtTime(level, now + 2.5);
   }
+}
+
+// ── City ambience (v3.1): faint future-city soundscape, window open only ──────
+// All generated: a low detuned drone, a distant traffic wash, and occasional
+// far-off events (a craft passing overhead, a soft PA chime, a siren far away).
+let _city = null;          // { out, nodes... } once built
+let _cityTimer = null;
+let _cityWant = false;
+
+const CITY_LEVEL = 0.22;   // overall level on cityBus (cityBus itself is 0.5)
+
+function _buildCity() {
+  const out = actx.createGain(); out.gain.value = 0;
+  out.connect(cityBus);
+
+  // Gentle stereo "space": a short feedback delay for a sense of distance
+  const delay = actx.createDelay(1.0); delay.delayTime.value = 0.31;
+  const fb = actx.createGain(); fb.gain.value = 0.32;
+  const wet = actx.createGain(); wet.gain.value = 0.35;
+  const delayLp = actx.createBiquadFilter(); delayLp.type = 'lowpass'; delayLp.frequency.value = 1800;
+  delay.connect(delayLp); delayLp.connect(fb); fb.connect(delay); delayLp.connect(wet); wet.connect(out);
+  const send = actx.createGain(); send.gain.value = 1; send.connect(delay);
+
+  // 1. Drone: three detuned saws, heavily low-passed, slowly breathing
+  const droneLp = actx.createBiquadFilter(); droneLp.type = 'lowpass'; droneLp.frequency.value = 220; droneLp.Q.value = 2;
+  const droneG = actx.createGain(); droneG.gain.value = 0.10;
+  [55, 55.4, 82.6].forEach((f) => {
+    const o = actx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    o.connect(droneLp); o.start();
+  });
+  const dLfo = actx.createOscillator(); dLfo.frequency.value = 0.045;
+  const dLfoG = actx.createGain(); dLfoG.gain.value = 90;
+  dLfo.connect(dLfoG); dLfoG.connect(droneLp.frequency); dLfo.start();
+  droneLp.connect(droneG); droneG.connect(out); droneG.connect(send);
+
+  // 2. Distant traffic wash: low noise band, slowly swelling
+  const wash = actx.createBufferSource(); wash.buffer = _noise(); wash.loop = true; wash.playbackRate.value = 0.8;
+  const washBp = actx.createBiquadFilter(); washBp.type = 'bandpass'; washBp.frequency.value = 300; washBp.Q.value = 0.5;
+  const washG = actx.createGain(); washG.gain.value = 0.35;
+  const wLfo = actx.createOscillator(); wLfo.frequency.value = 0.03;
+  const wLfoG = actx.createGain(); wLfoG.gain.value = 0.12;
+  wLfo.connect(wLfoG); wLfoG.connect(washG.gain); wLfo.start();
+  wash.connect(washBp); washBp.connect(washG); washG.connect(out); wash.start();
+
+  return { out, send };
+}
+
+// One distant event, chosen at random
+function _cityEvent() {
+  if (!actx || !_city) return;
+  const now = actx.currentTime;
+  const roll = Math.random();
+  const pan = actx.createStereoPanner ? actx.createStereoPanner() : null;
+  const dest = actx.createGain(); dest.gain.value = 1;
+  if (pan) { dest.connect(pan); pan.connect(_city.out); pan.connect(_city.send); }
+  else { dest.connect(_city.out); dest.connect(_city.send); }
+
+  if (roll < 0.45) {
+    // Craft passing overhead: a noise band sweeping up then down, panned across
+    const dur = 5 + Math.random() * 4;
+    const src = actx.createBufferSource(); src.buffer = _noise(); src.loop = true;
+    const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3;
+    bp.frequency.setValueAtTime(220, now);
+    bp.frequency.exponentialRampToValueAtTime(900, now + dur * 0.5);
+    bp.frequency.exponentialRampToValueAtTime(180, now + dur);
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.5, now + dur * 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    if (pan) { const dir = Math.random() < 0.5 ? -1 : 1; pan.pan.setValueAtTime(-0.8 * dir, now); pan.pan.linearRampToValueAtTime(0.8 * dir, now + dur); }
+    src.connect(bp); bp.connect(g); g.connect(dest);
+    src.start(now, Math.random() * 2); src.stop(now + dur + 0.1);
+  } else if (roll < 0.8) {
+    // Soft PA chime: three sine tones, far away
+    const base = [392, 440, 523.25][Math.floor(Math.random() * 3)];
+    [0, 0.42, 0.84].forEach((t0, i) => {
+      const o = actx.createOscillator(); o.type = 'sine';
+      o.frequency.value = base * [1, 1.25, 1.5][i];
+      const g = actx.createGain();
+      g.gain.setValueAtTime(0.0001, now + t0);
+      g.gain.exponentialRampToValueAtTime(0.09, now + t0 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + t0 + 1.6);
+      o.connect(g); g.connect(dest);
+      o.start(now + t0); o.stop(now + t0 + 1.7);
+    });
+    if (pan) pan.pan.value = Math.random() * 1.2 - 0.6;
+  } else {
+    // A siren, very far off
+    const dur = 6;
+    const o = actx.createOscillator(); o.type = 'triangle';
+    const lfo = actx.createOscillator(); lfo.frequency.value = 0.35;
+    const lfoG = actx.createGain(); lfoG.gain.value = 120;
+    o.frequency.value = 700;
+    lfo.connect(lfoG); lfoG.connect(o.frequency);
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.035, now + 2);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(lp); lp.connect(g); g.connect(dest);
+    o.start(now); lfo.start(now); o.stop(now + dur); lfo.stop(now + dur);
+    if (pan) pan.pan.value = Math.random() * 1.6 - 0.8;
+  }
+}
+
+function _scheduleCityEvents() {
+  clearTimeout(_cityTimer);
+  if (!_cityWant) return;
+  _cityTimer = setTimeout(() => { if (_cityWant && !document.hidden) _cityEvent(); _scheduleCityEvents(); },
+    12000 + Math.random() * 26000);
+}
+
+function _syncCity(state) {
+  if (!actx) return;
+  const want = !!state.winOpen;
+  if (want === _cityWant && _city) return;
+  _cityWant = want;
+  if (want && !_city) _city = _buildCity();
+  if (!_city) return;
+  const now = actx.currentTime;
+  _city.out.gain.cancelScheduledValues(now);
+  _city.out.gain.setValueAtTime(_city.out.gain.value, now);
+  _city.out.gain.linearRampToValueAtTime(want ? CITY_LEVEL : 0, now + (want ? 2.5 : 1.2));
+  _scheduleCityEvents();
 }
 
 // ── Debug panel access ────────────────────────────────

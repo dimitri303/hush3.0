@@ -50,6 +50,8 @@ Each pass module exports a factory that returns a `render` function and a `compo
 
 - **`src/ui/ambient.js`**: after 25s without input the HUD fades and cursor hides, and a slow drift camera (CSS transform on `#wrap`) eases in. F (or FULL SCREEN in the bottom-left menu) toggles browser full screen with all UI hidden.
 - **`src/scene/live-env.js`**: AUTO time uses the London clock, and the day/sunset/night blend is remapped so daylight and the sunset glow follow today's real London sunrise and sunset. LIVE weather (chip in the window card, on by default) polls Open-Meteo every 15 minutes; choosing a weather chip by hand turns LIVE off.
+- **City life:** `src/render/city-fx.js` is on by default in 'alive' mode: it animates light over the painted billboards (glow spill, colour drift, scan band, periodic content 'cuts', rare flicker) and adds twinkling window lights. Billboard outlines are a debug aid and always start hidden. Saved settings use the `hush_cityfx_settings_v2` key.
+- **Sound:** thunder, snow/storm wind and a faint future-city ambience (window open only) are generated with Web Audio in `src/audio/engine.js`; no audio files.
 - **Radio:** the hi-fi's RADIO source plays SomaFM streams listed in `radioStations` in `src/scene/config.js`; PREV/NEXT change station. Spotify is still a placeholder.
 
 ### Render modules (split out of app.js in v3.1)

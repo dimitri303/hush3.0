@@ -246,6 +246,21 @@ function _makeRadioEl(withCors) {
   const el = new Audio();
   el.preload = 'none';
   if (withCors) el.crossOrigin = 'anonymous';
+  // Route through Web Audio only once the stream has proved it allows CORS;
+  // routing a stream that then fails CORS would leave the radio silent.
+  el.addEventListener('playing', () => {
+    if (!withCors || _radioRouted || !actx || el !== _radioEl) return;
+    try {
+      _radioGain = actx.createGain();
+      _radioGain.gain.value = 0.8;
+      actx.createMediaElementSource(el).connect(_radioGain);
+      _radioGain.connect(musicBus);
+      el.volume = 1;
+      _radioRouted = true;
+    } catch (e) {
+      console.warn('[hush audio] radio routing failed, playing direct:', e.message || e);
+    }
+  });
   el.addEventListener('error', () => {
     if (!el.getAttribute('src')) return;
     if (withCors && !_radioRouted) {
@@ -266,13 +281,6 @@ function _startRadio(idx) {
   const station = radioStations[idx];
   if (!station) return;
   if (!_radioEl) _radioEl = _makeRadioEl(true);
-  if (actx && !_radioRouted && _radioEl.crossOrigin === 'anonymous') {
-    _radioGain = actx.createGain();
-    _radioGain.gain.value = 0.8;
-    actx.createMediaElementSource(_radioEl).connect(_radioGain);
-    _radioGain.connect(musicBus);
-    _radioRouted = true;
-  }
   if (!_radioRouted) _radioEl.volume = Math.min(1, _radioLevel());
   _radioEl.src = station.url;
   _radioPlaying = idx;

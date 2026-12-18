@@ -12,6 +12,25 @@ export function createMenu({ state, UI, updateUiState, showLabel, onAudioInterac
   if (!menu) return { sync() {}, open() {}, close() {}, isOpen: () => false };
 
   const isOpen = () => menu.classList.contains('show');
+
+  // v3.1: while closed the panel is inert, so Tab can't land on hidden controls.
+  // The ⚙ button, the clock and M all just toggle the 'show' class, so watch
+  // it here: remember what had focus on open, and give focus back on close.
+  let _returnFocus = null;
+  const syncOpenState = () => {
+    const open = isOpen();
+    if (open === !menu.inert) return;
+    menu.inert = !open;
+    UI.wm?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      _returnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    } else if (menu.contains(document.activeElement)) {
+      (_returnFocus && document.contains(_returnFocus) ? _returnFocus : UI.wm)?.focus({ preventScroll: true });
+      _returnFocus = null;
+    }
+  };
+  new MutationObserver(syncOpenState).observe(menu, { attributes: true, attributeFilter: ['class'] });
+  menu.inert = !isOpen();
   const open = () => { menu.classList.add('show'); syncSliders(); };
   const close = () => menu.classList.remove('show');
   const toggle = () => (isOpen() ? close() : open());

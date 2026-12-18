@@ -15,7 +15,7 @@
 // ── Audio elements (created at module load for early buffering) ───────────────
 const vinylEl = new Audio('assets/music/vinyl-loop-01.wav');
 vinylEl.loop    = true;
-vinylEl.preload = 'auto';
+vinylEl.preload = 'none'; // v3.1: don't fetch the 3.8MB loop until vinyl actually plays
 
 const lightRainEl = new Audio('assets/ambience/light-rain.mp3');
 lightRainEl.loop    = true;
@@ -84,6 +84,9 @@ export function setVolume(key, v) {
     bus.gain.setValueAtTime(bus.gain.value, now);
     bus.gain.linearRampToValueAtTime(BUS_DEFAULT[key] * _vol[key], now + 0.15);
   }
+  // A radio station without CORS plays outside Web Audio, so its element
+  // volume has to follow Master and Music itself.
+  if (key === 'master' || key === 'music') _applyRadioElementVolume();
 }
 
 // ── Init ──────────────────────────────────────────────
@@ -258,7 +261,15 @@ let _radioRouted  = false;
 let _radioGain    = null;
 let _radioPlaying = -1;   // station index currently playing, -1 = off
 
-function _radioLevel() { return musicBus ? musicBus.gain.value * 0.8 : 0.64; }
+// Level for a radio element playing outside Web Audio (no CORS): the same
+// Master × Music × 0.8 the routed path gets, worked out from the saved volumes
+// (not from a bus gain that may be mid-ramp or not exist yet).
+export function radioElementLevel(vol = _vol) {
+  return Math.max(0, Math.min(1, BUS_DEFAULT.master * vol.master * BUS_DEFAULT.music * vol.music * 0.8));
+}
+function _applyRadioElementVolume() {
+  if (_radioEl && !_radioRouted) _radioEl.volume = radioElementLevel();
+}
 
 function _stopRadio() {
   if (!_radioEl) return;
@@ -307,7 +318,7 @@ function _startRadio(idx) {
   const station = radioStations[idx];
   if (!station) return;
   if (!_radioEl) _radioEl = _makeRadioEl(true);
-  if (!_radioRouted) _radioEl.volume = Math.min(1, _radioLevel());
+  _applyRadioElementVolume();
   _radioEl.src = station.url;
   _radioPlaying = idx;
   _radioEl.play().catch((e) => console.warn('[hush audio] radio play:', e.message || e));

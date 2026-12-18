@@ -1,2 +1,43 @@
-Ctrl+SHIFT+D for debug menu
-` for Asset debug menu
+# Hush OS
+
+An ambient room for a second monitor: a quiet apartment above a neon city, drawn entirely with Canvas 2D. The light follows the real London day, the weather on the window can follow the real London weather, and the room reacts to it.
+
+**Live:** https://dimitri303.github.io/hush3.0/
+
+## Using it
+
+Click things in the room to use them:
+
+| Object | What it does |
+|---|---|
+| Window | Weather (live London, clear, rain, snow, storm), open or close the window, lean out |
+| Hi-fi | Vinyl or radio, play and pause, previous and next |
+| TV | Ambient, anime and Night Drive channels, power |
+| Lamp | On and off |
+| Hologram cube | Changes the mood |
+| Clock | Opens Settings |
+
+**Keys:** `M` opens Settings, `F` toggles full screen, `Esc` closes Settings or steps back from an object.
+
+**Settings** (`M`, the room clock, or the button bottom left) has time of day, weather, the room, volume sliders (master, music, rain and weather, city), display (quality, frame rate, full screen, on-screen clock) and Effects, where every optional visual effect can be switched on or off. Choices are remembered in the browser.
+
+## Running it locally
+
+Needs Node 20 or later.
+
+```bash
+git clone https://github.com/dimitri303/hush3.0.git
+cd hush3.0
+npx -y pnpm@10 install
+npx -y pnpm@10 dev
+```
+
+Then open http://localhost:5173/hush3.0/.
+
+Other commands: `pnpm build` (production build), `pnpm preview` (serve the build), `pnpm typecheck`, `pnpm test` (regression tests) and `pnpm check:assets`. pnpm is pinned to version 10; version 12 fails to install.
+
+Every pull request runs the type check, the tests, the asset check and a build. Merging to `main` deploys to GitHub Pages.
+
+## For developers
+
+`CLAUDE.md` describes the architecture: the render passes, the performance rules, the split render modules and the optional effects. Developer tools are hidden from normal use: `Ctrl+Shift+G` turns on debug mode, after which `L` opens the city panel and `W` the speaker calibration.

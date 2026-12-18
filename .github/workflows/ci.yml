@@ -26,6 +26,9 @@ jobs:
       - name: Type check
         run: pnpm typecheck
 
+      - name: Regression tests
+        run: pnpm test
+
       - name: Check assets exist
         run: pnpm check:assets
 

@@ -96,14 +96,23 @@ export function weatherFromCode(code) {
   return w;
 }
 
-export function startLiveWeather({ state, onChange }) {
+export function startLiveWeather({ state, onChange, fetchImpl = (...a) => fetch(...a) }) {
   let timer = null;
+  // Only the newest request may change the weather: a slow, older response
+  // must not overwrite a newer one, so each poll aborts the one before it.
+  let seq = 0;
+  let inflight = null;
   async function poll() {
     if (!state.weatherLive || document.hidden) return;
+    const id = ++seq;
+    inflight?.abort();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    inflight = ctrl;
     try {
-      const res = await fetch(WEATHER_URL, { cache: 'no-store' });
+      const res = await fetchImpl(WEATHER_URL, { cache: 'no-store', signal: ctrl?.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (id !== seq) return; // superseded while we waited
       const code = data?.current?.weather_code;
       if (typeof code !== 'number' || !state.weatherLive) return;
       const next = weatherFromCode(code);
@@ -112,8 +121,11 @@ export function startLiveWeather({ state, onChange }) {
       state.liveWeatherCode = code;
       if (changed) onChange?.(next);
     } catch (err) {
+      if (err?.name === 'AbortError' || id !== seq) return; // replaced by a newer poll
       // Offline or blocked: keep whatever weather is showing
       console.warn('[hush] live weather unavailable:', err.message || err);
+    } finally {
+      if (inflight === ctrl && id === seq) inflight = null;
     }
   }
   function restart() {
@@ -123,5 +135,5 @@ export function startLiveWeather({ state, onChange }) {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
   restart();
-  return { refresh: restart };
+  return { refresh: restart, poll, stop: () => { clearInterval(timer); inflight?.abort(); } };
 }

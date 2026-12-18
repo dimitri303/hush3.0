@@ -85,11 +85,12 @@ export function drawPlant() {
   const { plant } = layout;
   // v3.1: with the window open, the leaves lean gently in the breeze (a shear
   // pinned at the pot, so the pot itself stays put)
-  const breeze = fxSettings.windowBreeze ? (state.winAnim || 0) : 0;
+  const breeze = state.draught || 0; // set in app.js: window, gusts and weather
   if (breeze > 0.01) {
     const t = state.t;
-    const gust = 0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.61);
-    const shear = breeze * (0.02 + 0.03 * gust) * Math.sin(t * 1.4 + Math.sin(t * 0.7));
+    // a steady lean away from the window, plus a flutter that quickens in gusts
+    const flutter = Math.sin(t * (1.4 + breeze * 0.9) + Math.sin(t * 0.7)) + 0.35 * Math.sin(t * 3.1 + 1.3);
+    const shear = breeze * (0.012 + 0.03 * flutter * (0.6 + 0.4 * (state.draughtGust || 0)));
     const baseY = plant.y + plant.h * 0.62; // top of the pot
     cx.save();
     cx.beginPath(); cx.rect(plant.x - 40, plant.y - 40, plant.w + 80, baseY - plant.y + 40); cx.clip();
@@ -320,6 +321,8 @@ export function drawTV() {
   drawCrtSwitch(s.x, s.y, s.w, s.h);
   cx.restore();
 
+  updateTvLight();
+
   // 3. Screen glow spill onto room
   if (state.tvOn) {
     const col = state.tvCh === 0 ? '100,140,255' : state.tvCh === 2 ? '255,170,100' : '160,100,255';
@@ -329,6 +332,47 @@ export function drawTV() {
     cx.fillStyle = g;
     cx.fillRect(s.x - 60, s.y - 20, s.w + 120, s.h + 120);
   }
+}
+
+// v3.1: what colour and brightness the picture throws onto the room
+// (read by scene-fx 'TV light on room'). The anime channel samples the video
+// into a tiny canvas four times a second; the procedural channels are modelled.
+let _tvSample = null, _tvSampleT = 0;
+const _tvLight = { r: 120, g: 140, b: 255, a: 0 };
+function updateTvLight() {
+  if (!state.tvOn || !fxSettings.tvLight) { state.tvLight = null; return; }
+  const t = state.t;
+  let r, g, b, lum;
+  if (state.tvCh === 1 && animeVideo && animeVideo.readyState >= 2) {
+    if (t - _tvSampleT > 0.25 || t < _tvSampleT) {
+      _tvSampleT = t;
+      if (!_tvSample) { _tvSample = document.createElement('canvas'); _tvSample.width = 4; _tvSample.height = 3; }
+      const g2 = _tvSample.getContext('2d', { willReadFrequently: true });
+      try {
+        g2.drawImage(animeVideo, 0, 0, 4, 3);
+        const d = g2.getImageData(0, 0, 4, 3).data;
+        let R = 0, G = 0, B = 0;
+        for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+        const n = d.length / 4;
+        _tvLight.tr = R / n; _tvLight.tg = G / n; _tvLight.tb = B / n;
+      } catch { /* tainted or not ready */ }
+    }
+    r = _tvLight.tr ?? 160; g = _tvLight.tg ?? 120; b = _tvLight.tb ?? 220;
+    lum = (0.3 * r + 0.59 * g + 0.11 * b) / 255;
+  } else if (state.tvCh === 2) {
+    // night drive: sodium amber with passing lights
+    const pass = Math.max(0, Math.sin(t * 2.3)) ** 6 + 0.6 * Math.max(0, Math.sin(t * 1.37 + 1)) ** 8;
+    r = 255; g = 165 + 40 * pass; b = 90 + 80 * pass; lum = 0.35 + 0.5 * pass;
+  } else {
+    const br = 0.5 + 0.5 * Math.sin(t * 0.4);
+    r = 90 + 20 * br; g = 120 + 30 * br; b = 255; lum = 0.3 + 0.15 * br;
+  }
+  // ease toward the target so cuts read as a flicker, not a strobe
+  const k = Math.min(1, (state.dt || 0.033) * 10);
+  _tvLight.r += (r - _tvLight.r) * k; _tvLight.g += (g - _tvLight.g) * k; _tvLight.b += (b - _tvLight.b) * k;
+  const target = 0.06 + 0.14 * lum + 0.012 * Math.sin(t * 13.7) * Math.sin(t * 7.1);
+  _tvLight.a += (target - _tvLight.a) * k;
+  state.tvLight = { r: _tvLight.r | 0, g: _tvLight.g | 0, b: _tvLight.b | 0, a: _tvLight.a };
 }
 
 // v3.1: a CRT doesn't cut instantly. Power on opens from a bright line,
@@ -633,11 +677,15 @@ export function drawCube() {
     shadow: { blur: 10, y: 5, color: 'rgba(0,0,0,.25)' }
   });
 
-  const cx0 = r.x + r.w * 0.5;
+  // v3.1: lightning knocks the hologram out of phase for a moment
+  const zap = fxSettings.lightningRoom ? (state.lightningFlash || 0) : 0;
+  const jx = zap > 0.05 ? (Math.random() - 0.5) * 7 * zap : 0;
+  if (zap > 0.3) state.holoPulse = Math.max(state.holoPulse, 0.6);
+  const cx0 = r.x + r.w * 0.5 + jx;
   const cy0 = r.y + r.h * 0.35 + Math.sin(state.t * 1.8) * 1.7;
 
   state.holoPulse = Math.max(0, state.holoPulse - 0.02);
-  const alpha = 0.38 + Math.sin(state.t * 2.5) * 0.06 + state.holoPulse * 0.28;
+  const alpha = (0.38 + Math.sin(state.t * 2.5) * 0.06 + state.holoPulse * 0.28) * (zap > 0.05 ? 0.35 + Math.random() * 0.9 : 1);
 
   const th = THEMES[state.theme] || THEMES.classic;
   cx.save();

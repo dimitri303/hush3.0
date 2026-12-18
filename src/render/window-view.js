@@ -8,7 +8,7 @@ import { cityDiag, drawAnimatedCityBillboards, drawCityFxDebugOverlay, drawCityW
 import { drawAtmosphereInfluence, drawSkylineClarityPass, getAtmMult, getDepthMult, getGlassMult, getRefMult } from './city-clarity.js';
 import { drawMoonPathDebug, getMoonPos, moonFxSettings } from './moon-fx.js';
 import { RH, RW } from '../core/constants.js';
-import { drawTowerBeacons, drawFlyingCars, drawRunningDrops, drawSearchlights, drawVentSteam, drawWindowEndFx, getPhasedMoon } from './scene-fx.js';
+import { drawSillSplashes, drawTowerBeacons, drawFlyingCars, drawRunningDrops, drawSearchlights, drawVentSteam, drawWindowEndFx, getPhasedMoon } from './scene-fx.js';
 
 let canvas, layout, mixRGB3, rgbaFromRGB, state, timeProfile, visibleCtx;
 export function init(deps) {
@@ -550,6 +550,9 @@ export function drawWindowView(dt) {
 
   // Debug: atmosphere influence distribution tint
   drawAtmosphereInfluence(cx,x,y,w,h,_winAnim);
+
+  // Rain bouncing off the sill (the hi-fi cabinet hides most of it, as it should)
+  drawSillSplashes(cx,x,y,w,h,dt);
 
   // Focus depth blur + city sample for floor reflections
   drawWindowEndFx(cx,x,y,w,h,dt);

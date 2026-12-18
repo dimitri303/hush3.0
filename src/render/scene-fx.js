@@ -21,6 +21,8 @@ export const FX_LIST = [
   ['windowBreeze', 'WINDOW BREEZE'],
   ['crtSwitch', 'CRT SWITCHING'],
   ['clockBlink', 'CLOCK BLINK'],
+  ['weatherIndoors', 'WEATHER INDOORS'],
+  ['tvLight', 'TV LIGHT ON ROOM'],
 ];
 
 export const fxSettings = Object.fromEntries(FX_LIST.map(([k]) => [k, true]));
@@ -307,6 +309,34 @@ export function drawRunningDrops(cx, x, y, w, h, dt) {
   cx.restore();
 }
 
+// ── Rain splashing on the sill when the window is open ─────────────────
+const splashes = [];
+export function drawSillSplashes(cx, x, y, w, h, dt) {
+  const raining = state.weather.rain || state.weather.thunderstorm;
+  const open = state.winAnim || 0;
+  if (!fxSettings.weatherIndoors || !raining || open < 0.2) { splashes.length = 0; return; }
+  const rate = (state.weather.thunderstorm ? 40 : 22) * open;
+  let n = rate * dt;
+  while (n > 0) {
+    if (Math.random() < n) {
+      const sx = x + 10 + Math.random() * (w - 20), sy = y + h - 3;
+      for (let k = 0; k < 3; k++) splashes.push({ x: sx, y: sy, vx: rand(-28, 28), vy: rand(-55, -25), life: 0, max: rand(0.18, 0.32) });
+    }
+    n -= 1;
+  }
+  cx.save();
+  cx.fillStyle = 'rgba(200,220,255,0.55)';
+  for (let i = splashes.length - 1; i >= 0; i--) {
+    const s = splashes[i];
+    s.life += dt;
+    if (s.life > s.max) { splashes.splice(i, 1); continue; }
+    s.vy += 260 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+    cx.globalAlpha = 1 - s.life / s.max;
+    cx.fillRect(s.x, s.y, 1.2, 1.2);
+  }
+  cx.restore();
+}
+
 // ── End of window: focus depth blur, and sample the city for reflections ─
 let _dofSmall = null, _refl = null, _reflMask = null, _reflTimer = 0, _dof = 0;
 export function drawWindowEndFx(cx, x, y, w, h, dt) {
@@ -346,6 +376,51 @@ export function drawWindowEndFx(cx, x, y, w, h, dt) {
     cx.drawImage(_dofSmall, x, y, w, h);
     cx.restore();
   }
+}
+
+// ── Snow coming in through the open window ─────────────────────────────
+const inFlakes = [];
+let _flake = null;
+function flakeSprite() {
+  if (_flake) return _flake;
+  _flake = mk(16, 16);
+  const g = _flake.getContext('2d');
+  const rg = g.createRadialGradient(8, 8, 0, 8, 8, 8);
+  rg.addColorStop(0, 'rgba(255,255,255,0.95)');
+  rg.addColorStop(0.45, 'rgba(235,242,255,0.5)');
+  rg.addColorStop(1, 'rgba(230,240,255,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 16, 16);
+  return _flake;
+}
+function drawIndoorSnow(cx, RW, RH, dt) {
+  const open = state.winAnim || 0;
+  const on = fxSettings.weatherIndoors && state.weather.snow && open > 0.3;
+  if (!on && !inFlakes.length) return;
+  const win = layout.win;
+  if (on && inFlakes.length < 26 && Math.random() < dt * 3.5 * open) {
+    inFlakes.push({
+      x0: win.x + 30 + Math.random() * (win.w - 60), y0: win.y + win.h * rand(0.15, 0.85),
+      z: 0, vz: rand(0.06, 0.11), sway: rand(0, 6.28), size: rand(2, 3.4),
+    });
+  }
+  // Perspective: flakes come off the window plane towards the viewer
+  const vx = RW * 0.5, vy = RH * 0.45;
+  const img = flakeSprite();
+  const dr = state.draughtX || 0;
+  cx.save();
+  for (let i = inFlakes.length - 1; i >= 0; i--) {
+    const f = inFlakes[i];
+    f.z += f.vz * dt * (1 + dr * 0.6);
+    if (f.z >= 1) { inFlakes.splice(i, 1); continue; }
+    const k = 1 + f.z * 1.6;
+    const px = vx + (f.x0 - vx) * k + Math.sin(state.t * 0.8 + f.sway) * 14 * f.z + dr * 60 * f.z;
+    const py = vy + (f.y0 - vy) * k + f.z * f.z * 260;
+    const r = f.size * (1 + f.z * 3);
+    // fade in off the glass, melt away before reaching the viewer
+    cx.globalAlpha = Math.min(1, f.z * 6) * Math.max(0, 1 - Math.pow(f.z / 0.95, 3)) * 0.85;
+    cx.drawImage(img, px - r, py - r, r * 2, r * 2);
+  }
+  cx.restore();
 }
 
 // ── Room effects (drawn over the composed room, before post passes) ─────
@@ -403,7 +478,8 @@ export function drawRoomFx(cx, RW, RH, dt) {
       p.v = (p.v + p.sp * dt) % 1;
       const v = p.v;
       const half = 14 + (70 - 14) * v;
-      const u = (p.u - 0.5) * 2 * half * 0.8 + Math.sin(state.t * 0.6 + p.ph) * 6;
+      const dr = state.draughtX || 0;
+      const u = (p.u - 0.5) * 2 * half * 0.8 + Math.sin(state.t * (0.6 + dr) + p.ph) * 6 * (1 + dr * 2);
       const tw = 0.5 + 0.5 * Math.sin(state.t * 1.7 + p.ph);
       cx.globalAlpha = 0.5 * tw * Math.sin(Math.PI * v) * lampLv;
       cx.fillStyle = 'rgba(255,225,180,1)';
@@ -433,6 +509,29 @@ export function drawRoomFx(cx, RW, RH, dt) {
     cx.globalAlpha = a * 0.8;      // table top
     cx.drawImage(_reflMask, 830, 880 + ripple * 0.3, 860, 120);
     cx.restore();
+  }
+
+  // Snowflakes drift in through the open window and melt
+  drawIndoorSnow(cx, RW, RH, dt);
+
+  // The TV's picture flickers on the room
+  if (fxSettings.tvLight && state.tvOn && state.tvLight) {
+    const L = state.tvLight;
+    const tp = timeProfile();
+    const a = L.a * (0.45 + 0.55 * tp.night);
+    if (a > 0.004) {
+      const o = layout.tvGlowSpill || { x: 1111, y: 733 };
+      const s = layout.screen;
+      cx.save();
+      cx.globalCompositeOperation = 'screen';
+      const g = cx.createRadialGradient(s.x + s.w / 2, s.y + s.h / 2, 20, o.x, o.y + 40, 480);
+      g.addColorStop(0, `rgba(${L.r},${L.g},${L.b},${a})`);
+      g.addColorStop(0.45, `rgba(${L.r},${L.g},${L.b},${a * 0.4})`);
+      g.addColorStop(1, `rgba(${L.r},${L.g},${L.b},0)`);
+      cx.fillStyle = g;
+      cx.fillRect(o.x - 520, s.y - 120, 1040, RH - s.y + 120);
+      cx.restore();
+    }
   }
 
   // Lightning lights the whole room for a moment

@@ -23,6 +23,21 @@ const _steamPuffs = Array.from({ length: 10 }, (_, i) => ({
   drift: (i % 2 === 0 ? 1 : -1) * (3 + (i % 3) * 2),
 }));
 
+// v3.1: a pre-softened dust dot (replaces a per-frame blur filter)
+let _dustDot = null;
+function dustDotSprite() {
+  if (_dustDot) return _dustDot;
+  _dustDot = document.createElement('canvas');
+  _dustDot.width = _dustDot.height = 16;
+  const g = _dustDot.getContext('2d');
+  const rg = g.createRadialGradient(8, 8, 0, 8, 8, 8);
+  rg.addColorStop(0, 'rgba(255,212,148,0.046)');
+  rg.addColorStop(0.5, 'rgba(255,212,148,0.03)');
+  rg.addColorStop(1, 'rgba(255,212,148,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 16, 16);
+  return _dustDot;
+}
+
 // Lamp dust mote pool — fixed, allocated once. Positions are in beam-space fractions.
 const _dustMotes = Array.from({ length: 22 }, (_, i) => ({
   dist:   (i * 0.618033) % 1.0,                     // golden-ratio spread along beam depth
@@ -48,12 +63,6 @@ let _gradWinRichTop   = null;
 let _gradWinRichBtm   = null;
 // drawFloorAndObjectPolishPass
 let _gradTableSheen   = null;
-// drawMicroLifePass — pre-built colour strings for dust mote alpha (0.000–0.046, step 0.001)
-const _dustAlphaStrs = (() => {
-  const a = [];
-  for (let i = 0; i <= 46; i++) a.push(`rgba(255,212,148,${(i / 1000).toFixed(3)})`);
-  return a;
-})();
 
 
 
@@ -315,11 +324,13 @@ function drawMugSteam() {
     const p     = _steamPuffs[i];
     const cycle = ((t * 0.044 + p.phase / (Math.PI * 2)) % 1.0);
     const fadeIn = Math.min(1, cycle / 0.12);
-    const alpha  = fadeIn * (1 - cycle) * (1 - cycle) * 0.28;
+    const alpha  = fadeIn * (1 - cycle) * (1 - cycle) * 0.28 * (1 - 0.35 * Math.min(1, state.draught || 0));
     if (alpha < 0.004) continue;
 
-    const py  = my0 - cycle * riseH;
-    const px  = mx0 + p.px + Math.sin(t * 0.32 + p.phase) * p.drift;
+    // v3.1: the draught from an open window bends the steam and thins it out
+    const dr  = state.draughtX || 0;
+    const py  = my0 - cycle * riseH * (1 - 0.25 * Math.min(1, dr));
+    const px  = mx0 + p.px + Math.sin(t * 0.32 + p.phase) * p.drift * (1 + dr) + dr * 55 * cycle * cycle;
     const r   = Math.max(3, p.r * (0.55 + cycle * 1.0));
 
     const warm = 1 - cycle;
@@ -359,13 +370,16 @@ export function drawMicroLifePass() {
     const bSin = Math.sin(bAng);   const bCos = Math.cos(bAng);
     const tanSp = Math.tan(0.40);  // matches drawLamp spread constant
 
-    cx.filter = 'blur(1.5px)';
+    // v3.1: soft dot sprite instead of a per-frame blur filter
+    const dot = dustDotSprite();
+    const drift = (state.draughtX || 0);
     for (let i = 0; i < _dustMotes.length; i++) {
       const m      = _dustMotes[i];
       const dFrac  = ((m.dist + t * m.speed) % 1.0);
       const depth  = dFrac * bLen * 1.9;
       const coneHW = depth * tanSp;
-      const latOff = m.lat * coneHW * 1.55 + Math.sin(t * 0.13 + m.phase) * coneHW * m.wobble;
+      const latOff = m.lat * coneHW * 1.55 + Math.sin(t * (0.13 + drift * 0.5) + m.phase) * coneHW * m.wobble * (1 + drift * 1.5)
+                   + drift * coneHW * 0.35 * Math.sin(t * 0.9 + m.phase * 3);
 
       const mpx = lmx + bCos * depth - bSin * latOff;
       const mpy = lmy + bSin * depth + bCos * latOff;
@@ -378,12 +392,11 @@ export function drawMicroLifePass() {
       const alpha     = edgeFade * depthFade * twinkle * 0.046;
       if (alpha < 0.003) continue;
 
-      cx.fillStyle = _dustAlphaStrs[Math.min(Math.round(alpha * 1000), 46)];
-      cx.beginPath();
-      cx.arc(mpx, mpy, m.r, 0, Math.PI * 2);
-      cx.fill();
+      cx.globalAlpha = alpha / 0.046;
+      const R = m.r + 1.5;
+      cx.drawImage(dot, mpx - R, mpy - R, R * 2, R * 2);
     }
-    cx.filter = 'none';
+    cx.globalAlpha = 1;
   }
 
   // Hi-fi LED breathing dots.

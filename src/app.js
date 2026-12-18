@@ -6,7 +6,7 @@ import { createLayout, hotspots, tracks } from './scene/config.js';
 import { londonMinutes, sceneHourFor, startLiveWeather } from './scene/live-env.js';
 import { createAmbient } from './ui/ambient.js';
 import { createMenu } from './ui/menu.js';
-import { init as init_sceneFx, drawRoomFx } from './render/scene-fx.js';
+import { init as init_sceneFx, drawRoomFx, fxSettings } from './render/scene-fx.js';
 
 let settingsMenu = null; // set once the menu is wired (see createMenu below)
 import { restoreSettings, saveSettings } from './core/settings.js';
@@ -882,6 +882,19 @@ function updateParticles(dt) {
   const winTarget = state.winOpen ? 1 : 0;
   state.winAnim += (winTarget - state.winAnim) * dt * 2.5;
 
+  // v3.1: the draught through the open window. Gusty, stronger in bad weather.
+  // Plant, mug steam and lamp dust all read it (Settings → Effects → Window breeze).
+  {
+    const t = state.t;
+    const w = state.weather;
+    const mul = w.thunderstorm ? 1.9 : w.rain ? 1.3 : w.snow ? 1.2 : 1;
+    let gust = 0.5 + 0.5 * Math.sin(t * 0.23) * Math.sin(t * 0.61);
+    if (w.thunderstorm) gust += 0.6 * Math.max(0, Math.sin(t * 1.7) * Math.sin(t * 0.37));
+    state.draught = fxSettings.windowBreeze ? state.winAnim * mul * (0.55 + 0.6 * gust) : 0;
+    state.draughtX = state.draught * (0.65 + 0.35 * Math.sin(t * 0.13));
+    state.draughtGust = gust;
+  }
+
   // v3.1: the lamp warms up and cools down instead of snapping, with a brief
   // filament flutter as it comes on
   {
@@ -1033,6 +1046,7 @@ function render(ts) {
   const dt = state.lastTs ? Math.min(0.05, (ts - state.lastTs) / 1000) : 0.016;
   state.lastTs = ts;
   state.t = ts / 1000;
+  state.dt = dt;
   updateClock(dt);
   ambient.update(dt, state.t);
   updateParticles(dt);

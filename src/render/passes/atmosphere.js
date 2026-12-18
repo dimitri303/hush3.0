@@ -1,3 +1,5 @@
+import { createBlurCache } from './blur-cache.js';
+
 export function createAtmospherePass(deps) {
   const {
     gfx,
@@ -107,7 +109,7 @@ export function createAtmospherePass(deps) {
     ax.restore();
   }
 
-  function renderAtmospherePass() {
+  function renderAtmospherePassInner() {
     clearAtmosphereCanvas();
     if (!gfx.atmosphere && !gfx.atmospherePreview) return;
     drawAtmosphereBackFog();
@@ -120,8 +122,8 @@ export function createAtmospherePass(deps) {
     cx.save();
     cx.globalAlpha = 1;
     cx.globalCompositeOperation = 'screen';
-    cx.filter = gfx.transitioning ? 'none' : `blur(${scaledPx(8).toFixed(1)}px)`;
-    cx.drawImage(airCanvas, 0, 0, airCanvas.width, airCanvas.height, 0, 0, RW, RH);
+    const b = blurCache.canvas; // pre-blurred at render time (v3.1)
+    cx.drawImage(b, 0, 0, b.width, b.height, 0, 0, RW, RH);
     cx.restore();
     cx.save();
     cx.globalAlpha = 0.12;
@@ -129,6 +131,12 @@ export function createAtmospherePass(deps) {
     cx.filter = 'none';
     cx.drawImage(airCanvas, 0, 0, airCanvas.width, airCanvas.height, 0, 0, RW, RH);
     cx.restore();
+  }
+
+  const blurCache = createBlurCache(0.5);
+  function renderAtmospherePass() {
+    renderAtmospherePassInner();
+    blurCache.update(airCanvas, scaledPx(8));
   }
 
   return { renderAtmospherePass, compositeAtmosphere };

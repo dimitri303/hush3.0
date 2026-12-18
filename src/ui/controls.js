@@ -13,6 +13,7 @@ export function setupUiControls(deps) {
     applyTheme,
     onAudioInteract,
     openGuestbook,
+    getRadioStationName,
   } = deps;
 
   canvas.addEventListener('mousemove', (e) => {
@@ -33,13 +34,14 @@ export function setupUiControls(deps) {
 
     if (hit.id === 'lamp') {
       state.lampOn = !state.lampOn;
+      updateUiState(); // also saves settings
       showLabel(state.lampOn ? '[ LAMP ON ]' : '[ LAMP OFF ]', '#ffe2bb');
       return;
     }
 
     if (hit.id === 'clock') {
-      UI.timeUi.classList.toggle('show');
-      showLabel('[ TIME ]', '#7de8ff', 1.2);
+      UI.wmUi.classList.add('show'); // v3.1: the clock opens Settings
+      showLabel('[ SETTINGS ]', '#7de8ff', 1.2);
       return;
     }
 
@@ -52,9 +54,9 @@ export function setupUiControls(deps) {
 
     if (state.focus === hit.id) {
       if (hit.id === 'tv') {
-        state.tvCh = (state.tvCh + 1) % 2;
+        state.tvCh = (state.tvCh + 1) % 3;
         updateUiState();
-        showLabel(state.tvCh === 0 ? '[ AMBIENT ]' : '[ ANIME ]', '#b4f2ff');
+        showLabel(['[ AMBIENT ]', '[ ANIME ]', '[ NIGHT DRIVE ]'][state.tvCh], '#b4f2ff');
         return;
       }
       if (hit.id === 'hifi') {
@@ -64,7 +66,9 @@ export function setupUiControls(deps) {
         state.musicSource = seq[(i + 1) % seq.length];
         state.musicOn = true;
         updateUiState();
-        showLabel(`[ ${state.musicSource.toUpperCase()} ]`, '#ffd8ff');
+        showLabel(state.musicSource === 'radio'
+          ? `[ RADIO · ${getRadioStationName?.(state).toUpperCase()} ]`
+          : `[ ${state.musicSource.toUpperCase()} ]`, '#ffd8ff');
         return;
       }
       if (hit.id === 'holo') {
@@ -80,13 +84,12 @@ export function setupUiControls(deps) {
   });
 
   UI.back.addEventListener('click', () => setFocus(null));
-  UI.clock.addEventListener('click', () => UI.timeUi.classList.toggle('show'));
+  UI.clock.addEventListener('click', () => UI.wmUi.classList.toggle('show'));
   UI.wm.addEventListener('click', () => UI.wmUi.classList.toggle('show'));
 
   document.querySelectorAll('[data-time]').forEach((el) => {
     el.addEventListener('click', () => {
       const mode = el.dataset.time;
-      UI.timeUi.classList.remove('show');
       if (mode === 'cycle') {
         state.timeMode = 'auto';
         state.timeCycle = true;
@@ -99,6 +102,7 @@ export function setupUiControls(deps) {
         state.timeMode = mode;
         state.timeCycle = false;
       }
+      updateUiState(); // also saves settings
       showLabel(`[ ${mode.toUpperCase()} ]`, '#b4f2ff');
     });
   });
@@ -110,8 +114,20 @@ export function setupUiControls(deps) {
   }));
   UI.musicPow.addEventListener('click',  () => { onAudioInteract?.(); state.musicOn = !state.musicOn; updateUiState(); });
   UI.musicPlay.addEventListener('click', () => { onAudioInteract?.(); state.musicOn = !state.musicOn; updateUiState(); });
-  UI.musicPrev.addEventListener('click', () => { onAudioInteract?.(); state.musicTrack = (state.musicTrack + tracks.length - 1) % tracks.length; state.holoPulse = 1; });
-  UI.musicNext.addEventListener('click', () => { onAudioInteract?.(); state.musicTrack = (state.musicTrack + 1) % tracks.length; state.holoPulse = 1; });
+  // v3.1: on RADIO, PREV / NEXT change station
+  const stepMusic = (dir) => {
+    onAudioInteract?.();
+    if (state.musicSource === 'radio') {
+      state.radioStation = (state.radioStation || 0) + dir;
+      updateUiState();
+      showLabel(`[ ${getRadioStationName?.(state).toUpperCase()} ]`, '#ffd8ff');
+    } else {
+      state.musicTrack = (state.musicTrack + tracks.length + dir) % tracks.length;
+    }
+    state.holoPulse = 1;
+  };
+  UI.musicPrev.addEventListener('click', () => stepMusic(-1));
+  UI.musicNext.addEventListener('click', () => stepMusic(1));
 
   document.querySelectorAll('[data-tvch]').forEach((el) => el.addEventListener('click', () => { state.tvCh = +el.dataset.tvch; updateUiState(); }));
   UI.tvPow.addEventListener('click', () => { state.tvOn = !state.tvOn; updateUiState(); });
@@ -121,6 +137,8 @@ export function setupUiControls(deps) {
   document.querySelectorAll('[data-weather]').forEach((el) => el.addEventListener('click', () => {
     onAudioInteract?.();
     const key = el.dataset.weather;
+    state.weatherLive = false; // v3.1: a manual choice overrides live weather
+    try { localStorage.setItem('hush.weatherLive', '0'); } catch {}
     const wasActive = state.weather[key];
     Object.keys(state.weather).forEach((k) => { state.weather[k] = false; });
     if (!wasActive) {

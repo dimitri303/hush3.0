@@ -495,6 +495,7 @@ export function initCityPanel(deps) {
 
   // ── L key toggle ──────────────────────────────────────────────────────────
   window.addEventListener('keydown', e => {
+    if (deps.isDebug && !deps.isDebug()) return; // v3.1: debug mode only
     if ((e.key === 'l' || e.key === 'L') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const active = document.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return;

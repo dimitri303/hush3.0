@@ -1,30 +1,45 @@
 export const ASSET_DIR = 'assets/';
 
 export const ASSETS = {
-  books: 'books.png',
-  chair: 'chair.png',
-  clockAsset: 'clock.png',
-  plant: 'plant.png',
-  cubeBase: 'cubeBase.png',
-  headphones: 'headphones.png',
-  hifiRack: 'hifi-rack.png',
-  lamp: 'lamp.png',
-  mug: 'mug.png',
-  recordPlayer: 'record-player.png',
-  speaker: 'speaker.png',
-  guestbook: 'guestbook.png',
-  remote: 'remote.png',
-  moon: 'moon.png',
-  cityNight: 'city-night.png',
-  roomBackplate: 'room-backplate.png',
-  table: 'table.png',
-  tv: 'tv.png'
+  // v3.1: props are resized WebP (aspect ratio kept, so layout is unchanged).
+  // The headphones and remote props are disabled in the scene; their images were removed in 3.1 (restore from git history to re-enable).
+  books: 'books.webp',
+  chair: 'chair.webp',
+  clockAsset: 'clock.webp',
+  plant: 'plant.webp',
+  cubeBase: 'cubeBase.webp',
+  hifiRack: 'hifi-rack.webp',
+  lamp: 'lamp.webp',
+  mug: 'mug.webp',
+  recordPlayer: 'record-player.webp',
+  speaker: 'speaker.webp',
+  guestbook: 'guestbook.webp',
+  moon: 'moon.webp',
+  cityNight: 'city-night.webp',
+  roomBackplate: 'room-backplate.webp',
+  table: 'table.webp',
+  tv: 'tv.webp'
+};
+
+// v3.1: sharper versions of the images that are otherwise stretched on big or
+// high-density screens. Faithful 2× upscales (Real-ESRGAN x2plus) of the original
+// art, same framing and aspect ratio, so layout and hotspots are unchanged.
+// Loaded only when the screen has enough pixels to show the difference.
+export const HIRES = {
+  roomBackplate: 'room-backplate@2x.webp',
+  cityNight: 'city-night@2x.webp',
+  hifiRack: 'hifi-rack@2x.webp',
+  table: 'table@2x.webp',
+};
+const useHires = () => {
+  try { return Math.max(innerWidth, screen.width || 0) * (devicePixelRatio || 1) >= 2200; } catch { return false; }
 };
 
 export const images = {};
 
 export function loadAssets(ui) {
-  const assetEntries = Object.entries(ASSETS);
+  const hires = useHires();
+  const assetEntries = Object.entries(ASSETS).map(([k, f]) => [k, hires && HIRES[k] ? HIRES[k] : f]);
   let loadedAssets = 0;
 
   assetEntries.forEach(([key, file]) => {
@@ -37,13 +52,16 @@ export function loadAssets(ui) {
       }
     };
     img.onerror = () => {
+      // A missing asset is skipped quietly: every draw call already checks
+      // naturalWidth, so the room still renders without it.
       console.error(`[hush loader] failed to load: ${ASSET_DIR}${file}`);
       loadedAssets += 1;
-      ui.loaderTxt.textContent = `MISSING ${file}`;
+      ui.loaderTxt.textContent = `LOADING ASSETS… ${loadedAssets}/${assetEntries.length}`;
       if (loadedAssets === assetEntries.length) {
-        setTimeout(() => ui.init.classList.add('hide'), 900);
+        setTimeout(() => ui.init.classList.add('hide'), 500);
       }
     };
+    img.decoding = 'async';
     img.src = ASSET_DIR + file;
     images[key] = img;
   });

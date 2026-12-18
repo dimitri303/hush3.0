@@ -1,3 +1,5 @@
+import { createBlurCache } from './blur-cache.js';
+
 export function createBloomPass(deps) {
   const {
     gfx,
@@ -27,8 +29,8 @@ export function createBloomPass(deps) {
     cx.save();
     cx.globalCompositeOperation = 'screen';
     cx.globalAlpha = Math.max(0, gfx.bloomStrength);
-    cx.filter = gfx.transitioning ? 'none' : `blur(${scaledPx(gfx.bloomBlur).toFixed(1)}px)`;
-    cx.drawImage(glowCanvas, 0, 0, glowCanvas.width, glowCanvas.height, 0, 0, RW, RH);
+    const b = blurCache.canvas; // pre-blurred at render time (v3.1)
+    cx.drawImage(b, 0, 0, b.width, b.height, 0, 0, RW, RH);
     cx.restore();
   }
 
@@ -130,7 +132,7 @@ export function createBloomPass(deps) {
     gx.restore();
   }
 
-  function renderBloomPass() {
+  function renderBloomPassInner() {
     clearBloomCanvas();
     if (!gfx.bloom && !gfx.bloomPreview) return;
     drawBloomCity();
@@ -138,6 +140,12 @@ export function createBloomPass(deps) {
     drawBloomTV();
     drawBloomHolo();
     drawBloomHifi();
+  }
+
+  const blurCache = createBlurCache(0.5);
+  function renderBloomPass() {
+    renderBloomPassInner();
+    blurCache.update(glowCanvas, scaledPx(gfx.bloomBlur));
   }
 
   return { renderBloomPass, compositeBloom };

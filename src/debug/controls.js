@@ -16,6 +16,8 @@ export function setupDebugControls(deps) {
   } = deps;
 
   window.addEventListener('keydown', (e) => {
+    // v3.1: layout tools only respond while debug mode (Ctrl+Shift+G) is on
+    if (!deps.gfx?.debug) return;
     // Backtick — toggle layout overlay
     if (e.key === '`') {
       e.preventDefault();

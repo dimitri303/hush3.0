@@ -22,7 +22,7 @@ Hush (currently v3.1) is a browser-based cinematic 3D room visualization rendere
 
 ### Multi-pass rendering pipeline
 
-`src/app.js` (~3,800 lines) is the core render loop. It maintains 9 offscreen canvases — one per effect pass — and composites them onto the main visible canvas each frame:
+`src/app.js` (~1,500 lines) is the core render loop, state wiring and UI glue. Drawing code lives in split-out modules (see below). It maintains 9 offscreen canvases — one per effect pass — and composites them onto the main visible canvas each frame:
 
 | Pass | File | Canvas var | Purpose |
 |------|------|-----------|---------|
@@ -52,9 +52,19 @@ Each pass module exports a factory that returns a `render` function and a `compo
 - **`src/scene/live-env.js`**: AUTO time uses the London clock, and the day/sunset/night blend is remapped so daylight and the sunset glow follow today's real London sunrise and sunset. LIVE weather (chip in the window card, on by default) polls Open-Meteo every 15 minutes; choosing a weather chip by hand turns LIVE off.
 - **Radio:** the hi-fi's RADIO source plays SomaFM streams listed in `radioStations` in `src/scene/config.js`; PREV/NEXT change station. Spotify is still a placeholder.
 
+### Render modules (split out of app.js in v3.1)
+
+- **`src/render/window-view.js`**: sky, city, moon, rain/snow, glass effects, window frame, plus the city/rain/snow particle data.
+- **`src/render/props.js`**: room props via `drawImageFit` (baked shadow sprites), clock, lamp, hi-fi, TV and its channels (incl. NIGHT DRIVE), cube.
+- **`src/render/cinematic.js`**: in-frame polish passes (CRT integration, window glass richness, floor polish, mug steam, micro life, cinematic grade).
+- **`src/debug/layout-overlay.js`**: layout debug rects, scale guides, shadow anchor debug.
+
+Each receives shared values once through `init(deps)` and per-frame values (the current context `cx`, debug flags) through `bindFrame()`, called by `bindModules()` in app.js whenever `cx` changes. When adding a function to one of these modules that needs a new app value, add it to that module's init or bindFrame list. `RW`/`RH` come from `src/core/constants.js`.
+
 ### Key modules
 
 - **`src/core/state.js`** — global mutable state: time, focus, mouse, animation counters, UI DOM refs
+- **`src/core/settings.js`** — saves and restores room settings (theme, lamp, TV, time mode, window, music source, manual weather) in localStorage
 - **`src/core/math.js`** — shared helpers: `clamp`, `lerp`, `ease`, `gaussian`, `mixColor`, `rr` (rounded-rect draw)
 - **`src/scene/config.js`** — layout positions, hotspot definitions, music track metadata
 - **`src/assets/loader.js`** — preloads all PNG/video assets from `public/assets/`; exposes progress to the loader UI

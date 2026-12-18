@@ -1,11 +1,12 @@
 // CI smoke check: every asset the app loads must exist in public/assets.
 import { existsSync, readFileSync } from 'node:fs';
-import { ASSETS, ASSET_DIR } from '../src/assets/loader.js';
+import { ASSETS, ASSET_DIR, HIRES } from '../src/assets/loader.js';
 
 const missing = [];
 const check = (rel) => { if (!existsSync(new URL(`../public/${rel}`, import.meta.url))) missing.push(rel); };
 
 Object.values(ASSETS).forEach((f) => check(ASSET_DIR + f));
+Object.values(HIRES).forEach((f) => check(ASSET_DIR + f));
 
 // Media referenced by path in source files
 for (const file of ['../src/app.js', '../src/audio/engine.js']) {

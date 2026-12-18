@@ -21,10 +21,25 @@ export const ASSETS = {
   tv: 'tv.webp'
 };
 
+// v3.1: sharper versions of the images that are otherwise stretched on big or
+// high-density screens. Faithful 2× upscales (Real-ESRGAN x2plus) of the original
+// art, same framing and aspect ratio, so layout and hotspots are unchanged.
+// Loaded only when the screen has enough pixels to show the difference.
+export const HIRES = {
+  roomBackplate: 'room-backplate@2x.webp',
+  cityNight: 'city-night@2x.webp',
+  hifiRack: 'hifi-rack@2x.webp',
+  table: 'table@2x.webp',
+};
+const useHires = () => {
+  try { return Math.max(innerWidth, screen.width || 0) * (devicePixelRatio || 1) >= 2200; } catch { return false; }
+};
+
 export const images = {};
 
 export function loadAssets(ui) {
-  const assetEntries = Object.entries(ASSETS);
+  const hires = useHires();
+  const assetEntries = Object.entries(ASSETS).map(([k, f]) => [k, hires && HIRES[k] ? HIRES[k] : f]);
   let loadedAssets = 0;
 
   assetEntries.forEach(([key, file]) => {

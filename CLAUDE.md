@@ -45,6 +45,7 @@ Each pass module exports a factory that returns a `render` function and a `compo
 - **No per-frame `shadowBlur` on props:** `drawImageFit` with a `shadow` option bakes the image plus its shadow into a sprite per render scale. The clock text glow is baked once a minute.
 - **Adaptive quality** is judged on measured render work per frame against the frame cap budget, not on the frame interval.
 - **Assets:** props are resized WebP (aspect ratio kept, so layout values still apply). The anime video loads only when that channel plays. Debug panels are loaded on first use (Ctrl+Shift+G, then L).
+- **Sharp assets:** `HIRES` in `src/assets/loader.js` maps the backplate, city, hi-fi rack and table to `@2x` WebPs (faithful Real-ESRGAN x2plus upscales of the original art, same framing and aspect). They load only when the screen is at least ~2200 physical pixels wide; other screens use the standard files. The smaller props already have 3× headroom and need no upscale. Image code must only use relative sizes (never hard-coded source pixel coordinates), so either version works.
 
 ### Ambient and live features (v3.1)
 
